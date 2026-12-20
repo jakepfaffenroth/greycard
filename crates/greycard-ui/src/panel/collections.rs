@@ -92,8 +92,9 @@ pub(crate) struct Held {
 /// What the collection sheet is asking, while it is up.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Asked {
-    /// A name for a new collection, these frames to go into it.
-    New { add: Vec<Frame> },
+    /// A name for a new collection, these frames to go into it, typed
+    /// inside the set `inside` (the top level when empty).
+    New { add: Vec<Frame>, inside: String },
     /// A name for the filter, kept as a smart collection under `root`,
     /// or every root.
     Smart {
@@ -104,8 +105,9 @@ pub(crate) enum Asked {
     Rename(String),
     /// Whether to delete one, by its id.
     Delete(String),
-    /// A path for a new set, typed from the top level.
-    NewSet,
+    /// A path for a new set, typed inside the set `inside` (the top
+    /// level when empty).
+    NewSet { inside: String },
     /// A new path for the set at this one.
     RenameSet(String),
     /// Whether to delete the set at this path, which holds
@@ -992,8 +994,12 @@ fn forget_missing(state: &Rc<Shared>, app: &App, id: &str) {
 fn ask(st: &mut State, app: &App, asked: Asked) {
     app.set_collection_sheet_error("".into());
     let (title, note, asks, verb, name) = match &asked {
-        Asked::New { add } => (
-            tr!("New collection"),
+        Asked::New { add, inside } => (
+            match inside.as_str() {
+                "" => tr!("New collection"),
+                // The collection sheet's title, making one inside a set
+                set => tr!("New collection in {set}", set = set),
+            },
             match add.len() {
                 0 => String::new(),
                 n => tr!("{n} frame go into it" | "{n} frames go into it" % n),
@@ -1027,8 +1033,12 @@ fn ask(st: &mut State, app: &App, asked: Asked) {
             tr!("Delete"),
             String::new(),
         ),
-        Asked::NewSet => (
-            tr!("New set"),
+        Asked::NewSet { inside } => (
+            match inside.as_str() {
+                "" => tr!("New set"),
+                // The collection sheet's title, making a set inside a set
+                set => tr!("New set in {set}", set = set),
+            },
             tr!("Use slashes to nest sets (e.g., Clients/2026)."),
             true,
             tr!("Create"),
@@ -1150,11 +1160,12 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
         crate::panel::filter_presets::deleted(&mut st, app, &id);
         return;
     }
-    if let Asked::NewSet = asked {
+    if let Asked::NewSet { inside } = asked {
         if !named {
-            st.views.collections_held.asked = Some(Asked::NewSet);
+            st.views.collections_held.asked = Some(Asked::NewSet { inside });
             return;
         }
+        let typed = greycard_library::collection_sets::join(&inside, &typed);
         match st.views.collections.new_set(&typed) {
             Some(path) => {
                 app.set_collection_sheet_open(false);
@@ -1170,7 +1181,7 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
                     // The collection sheet: the set typed is there already
                     tr!("There is a set called \"{name}\" already.", name = path).into(),
                 );
-                st.views.collections_held.asked = Some(Asked::NewSet);
+                st.views.collections_held.asked = Some(Asked::NewSet { inside });
             }
         }
         return;
@@ -1217,7 +1228,8 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
     let mut reopen = None;
     let mut relist_queue = false;
     match asked {
-        Asked::New { add } => {
+        Asked::New { add, inside } => {
+            let typed = greycard_library::collection_sets::join(&inside, &typed);
             let mut c = Collection::new(&typed);
             while st.views.collections.id_taken(&c.id) {
                 c = Collection::new(&typed);
@@ -1281,7 +1293,7 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
         Asked::Version { .. } => {}
         // Answered above, before the name's sets are read.
         Asked::FilterName { .. } | Asked::FilterDelete(_) => {}
-        Asked::NewSet | Asked::RenameSet(_) | Asked::DeleteSet(_) => {}
+        Asked::NewSet { .. } | Asked::RenameSet(_) | Asked::DeleteSet(_) => {}
         Asked::QueueOut { out } => {
             crate::panel::queue_view::take_out(&mut st, app, &out);
             relist_queue = true;
@@ -1346,7 +1358,14 @@ fn key(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
         (target, frames, all_in)
     };
     match target {
-        None => ask(&mut state.borrow_mut(), app, Asked::New { add: frames }),
+        None => ask(
+            &mut state.borrow_mut(),
+            app,
+            Asked::New {
+                add: frames,
+                inside: String::new(),
+            },
+        ),
         Some(id) if all_in => {
             remove_from(state, app, worker, &id, &pairs_of(&frames));
         }
@@ -1451,12 +1470,15 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_collection_set_new_collection(move |path| {
             if let Some(app) = app_weak.upgrade() {
+                let inside = greycard_library::collection_sets::clean(&path);
                 ask(
                     &mut state.borrow_mut(),
                     &app,
-                    Asked::New { add: Vec::new() },
+                    Asked::New {
+                        add: Vec::new(),
+                        inside,
+                    },
                 );
-                app.set_collection_sheet_name(crate::collections::sets::typed_in(&path).into());
             }
         });
     }
@@ -1464,8 +1486,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_collection_set_new(move |path| {
             if let Some(app) = app_weak.upgrade() {
-                ask(&mut state.borrow_mut(), &app, Asked::NewSet);
-                app.set_collection_sheet_name(crate::collections::sets::typed_in(&path).into());
+                let inside = greycard_library::collection_sets::clean(&path);
+                ask(&mut state.borrow_mut(), &app, Asked::NewSet { inside });
             }
         });
     }
@@ -1585,7 +1607,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 ask(
                     &mut state.borrow_mut(),
                     &app,
-                    Asked::New { add: Vec::new() },
+                    Asked::New {
+                        add: Vec::new(),
+                        inside: String::new(),
+                    },
                 );
             }
         });
@@ -1643,7 +1668,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             };
             let mut st = state.borrow_mut();
             let add = frames_of(&st, &chosen_frames(&st));
-            ask(&mut st, &app, Asked::New { add });
+            ask(
+                &mut st,
+                &app,
+                Asked::New {
+                    add,
+                    inside: String::new(),
+                },
+            );
         });
     }
     {

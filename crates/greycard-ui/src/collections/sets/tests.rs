@@ -295,8 +295,6 @@ fn the_open_sets_follow_a_rename_and_a_delete() {
     assert_eq!(renamed_open(&o, "A/B", "Z"), open(&["A", "Z", "Z/C", "AB"]));
     assert_eq!(deleted_open(&o, "A/B"), open(&["A", "A/C", "AB"]));
     assert_eq!(deleted_open(&o, "A"), open(&["B", "B/C", "AB"]));
-    assert_eq!(typed_in(""), "");
-    assert_eq!(typed_in("A/B"), "A/B/");
 }
 
 /// Collection `name`'s frames set to `frames`, hashes with an optional

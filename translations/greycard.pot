@@ -7029,6 +7029,11 @@ msgstr ""
 msgid "New collection"
 msgstr ""
 
+#. The collection sheet's title, making one inside a set
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "New collection in {set}"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/collections.rs
 msgid "{n} frame go into it"
 msgid_plural "{n} frames go into it"
@@ -7126,6 +7131,11 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs
 msgid "New set"
+msgstr ""
+
+#. The collection sheet's title, making a set inside a set
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "New set in {set}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs

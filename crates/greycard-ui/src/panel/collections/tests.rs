@@ -2575,16 +2575,45 @@ fn made_id(s: &Setup, name: &str) -> String {
         .clone()
 }
 
+/// A name typed in a set's sheet is inside that set, and a path
+/// typed there nests inside it.
+#[test]
+fn a_path_typed_in_a_set_s_sheet_nests_inside_it() {
+    let s = setup("set-typed-path");
+    let (app, state) = (&s.app, &s.state);
+    made_empty(&s, "Projects/Old");
+    show(&state.borrow(), app);
+    app.invoke_collection_set_new_collection("Projects".into());
+    app.set_collection_sheet_name("2027/Japan".into());
+    app.invoke_collection_sheet_done();
+    let japan = made_id(&s, "Japan");
+    assert_eq!(set_on_disk(&s, &japan), "Projects/2027");
+    app.invoke_collection_set_new("Projects".into());
+    app.set_collection_sheet_name("Clients/Acme".into());
+    app.invoke_collection_sheet_done();
+    assert!(
+        state
+            .borrow()
+            .views
+            .collections
+            .sets()
+            .iter()
+            .any(|p| p == "Projects/Clients/Acme")
+    );
+    teardown(s);
+}
+
 #[test]
 fn the_set_menu_makes_renames_and_deletes_sets() {
     let s = setup("set-menu");
     let (app, state) = (&s.app, &s.state);
     let cover = made_empty(&s, "Clients/2026/Cover");
     show(&state.borrow(), app);
-    // New set..., in Clients: typed under it.
+    // New set..., in Clients: typed inside it, the field empty.
     app.invoke_collection_set_new("Clients".into());
-    assert_eq!(app.get_collection_sheet_name(), "Clients/");
-    app.set_collection_sheet_name("Clients/Acme".into());
+    assert_eq!(app.get_collection_sheet_name(), "");
+    assert_eq!(app.get_collection_sheet_title(), "New set in Clients");
+    app.set_collection_sheet_name("Acme".into());
     app.invoke_collection_sheet_done();
     assert!(!app.get_collection_sheet_open());
     assert_eq!(
@@ -2599,10 +2628,14 @@ fn the_set_menu_makes_renames_and_deletes_sets() {
     assert!(!app.get_collection_sheet_error().is_empty());
     app.set_collection_sheet_open(false);
     state.borrow_mut().views.collections_held.asked = None;
-    // New collection here...: named under the set.
+    // New collection here...: named inside the set, the field empty.
     app.invoke_collection_set_new_collection("Clients/Acme".into());
-    assert_eq!(app.get_collection_sheet_name(), "Clients/Acme/");
-    app.set_collection_sheet_name("Clients/Acme/Prints".into());
+    assert_eq!(app.get_collection_sheet_name(), "");
+    assert_eq!(
+        app.get_collection_sheet_title(),
+        "New collection in Clients/Acme"
+    );
+    app.set_collection_sheet_name("Prints".into());
     app.invoke_collection_sheet_done();
     let prints = made_id(&s, "Prints");
     assert_eq!(set_on_disk(&s, &prints), "Clients/Acme");
@@ -2729,8 +2762,8 @@ fn a_collection_that_is_a_set_s_row_holds_collections() {
     let path = app.get_collection_lines().row_data(1).unwrap().path;
     assert_eq!(path, "Clients/Acme");
     app.invoke_collection_set_new_collection(path);
-    assert_eq!(app.get_collection_sheet_name(), "Clients/Acme/");
-    app.set_collection_sheet_name("Clients/Acme/Prints".into());
+    assert_eq!(app.get_collection_sheet_name(), "");
+    app.set_collection_sheet_name("Prints".into());
     app.invoke_collection_sheet_done();
     let prints = made_id(&s, "Prints");
     assert_eq!(set_on_disk(&s, &prints), "Clients/Acme");

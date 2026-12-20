@@ -407,14 +407,5 @@ pub fn deleted_open(open: &BTreeSet<String>, path: &str) -> BTreeSet<String> {
         .collect()
 }
 
-/// What a new one made in the set `set` is typed under: its path and
-/// a slash, ready for the name.
-pub fn typed_in(set: &str) -> String {
-    match set {
-        "" => String::new(),
-        f => format!("{f}/"),
-    }
-}
-
 #[cfg(test)]
 mod tests;

@@ -72,6 +72,14 @@ click on a plain set's row opens or shuts it, as its triangle does.
 The row's icon is the folder one; the words say set, as
 `docs/ui-words.md` keeps the word for collection sets.
 
+A set's menu has New collection here... and New set..., which ask a
+name inside that set: the sheet's title names the set ("New collection
+in Projects") and the field starts empty. What is typed is joined to the
+set's path, so `Japan` makes `Projects/Japan` and `2027/Japan` makes
+`Projects/2027/Japan`. Filling the field with `Projects/` instead put
+the set's path where only the new name belongs, and made a long path
+hard to read in a short field.
+
 The window's flat `collections` model is unchanged; the strip's source
 menu still reads it. The pane reads a second model, `collection-lines`,
 of `CollectionLine` rows.
@@ -123,7 +131,7 @@ The row is the collection's: a click opens it, its count shows, its
 right-click is the collection's menu, and only its triangle folds the
 set. It does not drag, since a set does not; Rename... moves it. The
 collection's menu has New collection inside..., which asks a name
-typed under the collection's own path; a plain set's menu keeps its
+inside the collection's own path, as a set's menu does; a plain set's menu keeps its
 New collection here... entry. The words differ because "here" in a
 collection's menu reads as beside it, in its set.
 
