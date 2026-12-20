@@ -149,9 +149,20 @@ those of the collections inside it. Lightroom's sets show nothing and
 its collections hold no others, so there is no model to follow; a
 union view, or a choice of it, waits on a request.
 
+## Scrolling under a drag
+
+A drag held within a row and a half of the top or the bottom of the
+rows in sight scrolls them, faster the nearer the edge, up to 12 px a
+16 ms tick, so a set or a collection out of sight can be reached. It
+works for a collection dragged to a set and for frames dragged from the
+grid or the strip. A timer does the scrolling, as nothing else moves
+while the pointer is still; after each step it works out again what is
+under the pointer, since the rows moved and the pointer did not.
+
 ## Not verified
 
 The drag is tested by pointer events in the test backend, not by hand
-in a running window. A drag does not scroll the list, so a set out of sight
-must be scrolled to first. The icons, the muted set text of the list,
+in a running window. The scroll under a held drag is tested; which row
+a still pointer is over after it is not, as the test backend draws no
+frames and leaves unread values unworked. The icons, the muted set text of the list,
 and the totals have not been looked at in a running window.

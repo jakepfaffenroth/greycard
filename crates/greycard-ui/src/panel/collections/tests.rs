@@ -547,6 +547,112 @@ fn frames_dragged_onto_a_collection_go_into_it() {
     teardown(s);
 }
 
+/// A drag held at the foot or the head of the collections in sight
+/// scrolls them: frames reach a collection out of sight, and so does a
+/// collection dragged up the list.
+#[test]
+fn a_drag_held_at_the_pane_s_edge_scrolls_it() {
+    use i_slint_backend_testing::{ElementHandle, mock_elapsed_time};
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let s = setup("drag-scroll");
+    let (app, state, worker) = (&s.app, &s.state, &s.worker);
+    let last = numbered_collections(&s, 60);
+    let first = state.borrow().views.collections.list[0].id.clone();
+    let (top, size) = {
+        let e = ElementHandle::find_by_element_id(app, "CollectionsSection::pane")
+            .next()
+            .expect("the collections' pane");
+        (e.absolute_position(), e.size())
+    };
+    let bottom = top.y + size.height;
+    // Where a row is now, if the pane has built it: it builds those
+    // near what is in sight. (`by_key` asks for one in the right-hand
+    // panel's sight.)
+    let row_y = |id: &str| {
+        crate::testing::all_by_id(app, "CollectionsSection::collection-row")
+            .into_iter()
+            .find(|e| crate::testing::key_of(e).as_deref() == Some(id))
+            .map(|e| e.absolute_position().y + e.size().height / 2.0)
+    };
+    let in_sight = |id: &str| row_y(id).is_some_and(|y| y > top.y && y < bottom);
+    let at = |p: (f32, f32)| slint::LogicalPosition::new(p.0, p.1);
+    let send = |e: WindowEvent| app.window().dispatch_event(e);
+    let press = |p: (f32, f32)| {
+        send(WindowEvent::PointerMoved { position: at(p) });
+        send(WindowEvent::PointerPressed {
+            position: at(p),
+            button: PointerEventButton::Left,
+        });
+    };
+    // Held three seconds, past the scroll's end (60 rows take under
+    // two).
+    let hold = |p: (f32, f32)| {
+        send(WindowEvent::PointerMoved { position: at(p) });
+        for _ in 0..200 {
+            mock_elapsed_time(std::time::Duration::from_millis(16));
+        }
+    };
+    let foot = (top.x + size.width / 2.0, bottom - 4.0);
+    let head = (foot.0, top.y + 3.0);
+    assert!(!in_sight(&last), "the last collection starts out of sight");
+
+    // y's cell dragged to the pane's foot and held: the list scrolls
+    // to its end. Which row a release there would take is not checked
+    // here: the test's backend draws no frames, and what is under a
+    // still pointer is worked out only as something reads it. The drop
+    // itself is `frames_dragged_onto_a_collection_go_into_it`'s.
+    let y = row_of(&state.borrow(), &s.files[1]);
+    app.invoke_select(y);
+    land_sent(state, app, worker);
+    let cell = {
+        let e = crate::testing::cell_names(app, "y.tif")
+            .into_iter()
+            .min_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
+            .expect("y's cell");
+        let (p, size) = (e.absolute_position(), e.size());
+        (p.x + size.width / 2.0, p.y + size.height + 30.0)
+    };
+    press(cell);
+    send(WindowEvent::PointerMoved {
+        position: at((cell.0 + 12.0, cell.1)),
+    });
+    hold(foot);
+    assert!(in_sight(&last), "scrolled to the last collection");
+    crate::testing::press(app, slint::platform::Key::Escape);
+    send(WindowEvent::PointerReleased {
+        position: at(foot),
+        button: PointerEventButton::Left,
+    });
+    land_sent(state, app, worker);
+
+    // Scrolled to its end now: the last collection dragged to the
+    // pane's head and held, and the list scrolls back up under it.
+    assert!(!in_sight(&first), "the first collection is out of sight");
+    let from = (foot.0, row_y(&last).unwrap());
+    press(from);
+    send(WindowEvent::PointerMoved {
+        position: at((from.0, from.1 - 12.0)),
+    });
+    hold(head);
+    assert!(in_sight(&first), "scrolled back to the first collection");
+    send(WindowEvent::PointerReleased {
+        position: at(head),
+        button: PointerEventButton::Left,
+    });
+    // Let go at the top level, where it was: nothing moved.
+    assert_eq!(
+        state
+            .borrow()
+            .views
+            .collections
+            .collection(&last)
+            .unwrap()
+            .set,
+        ""
+    );
+    teardown(s);
+}
+
 /// The lightbox over a collection lays its tiles out in the
 /// collection's own order, not the frames' time or name.
 #[test]

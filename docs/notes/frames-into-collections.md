@@ -37,6 +37,8 @@ an open view of it is read again.
 ## Not verified
 
 The strip's drop is tested by its callback, not by a pointer drag, as
-the strip only shows beside the viewer. Nothing scrolls the pane while
-a drag is held over it, so a collection out of sight has to be scrolled
-to first. Not looked at in a running window.
+the strip only shows beside the viewer. The pane scrolls under a drag
+held at its edge (`collection-sets.md`, Scrolling under a drag); that
+the drop then lands on the row come under the pointer is seen in a
+trace, not checked by a test, as the test backend draws no frames. Not
+looked at in a running window.

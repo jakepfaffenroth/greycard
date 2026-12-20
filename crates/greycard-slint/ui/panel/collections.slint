@@ -261,16 +261,20 @@ export component CollectionsSection inherits Section {
     /// go now ("" the top level).
     property <bool> dragging;
     property <string> drop-set;
+    /// While a collection is dragged, the pointer's height from the
+    /// top of the pane in sight: what the edges scroll by.
+    property <length> drag-y;
     property <length> pitch: Theme.control-height - 6px + 1px;
 
     /// The row under frames dragged from the grid or the strip, -1
     /// when none: a collection's row, never a plain set's or a smart
     /// one's, which take no frames by hand.
     property <int> frame-drop: -1;
-    changed frame-drop => {
-        if (self.frame-drop >= 0 && self.frame-drop < root.lines.length) {
-            FrameDrag.target-collection = root.lines[self.frame-drop].chip.id;
-            FrameDrag.target-name = root.lines[self.frame-drop].chip.name;
+    function frame-drop-on(k: int) {
+        root.frame-drop = k;
+        if (k >= 0 && k < root.lines.length) {
+            FrameDrag.target-collection = root.lines[k].chip.id;
+            FrameDrag.target-name = root.lines[k].chip.name;
         } else {
             FrameDrag.target-collection = "";
             if (FrameDrag.target-row < 0 && FrameDrag.target-root == "") {
@@ -310,7 +314,11 @@ export component CollectionsSection inherits Section {
     /// set's row is that set, a collection's row the set it is
     /// in, and past the rows the top level.
     function drop-on(i: int, y: length) {
-        let k = Math.floor((i * root.pitch + y) / root.pitch);
+        root.drop-at(i * root.pitch + y);
+    }
+    /// The set under the pointer, `y` from the top of the first row.
+    function drop-at(y: length) {
+        let k = Math.floor(y / root.pitch);
         if (k < 0 || k >= root.lines.length) {
             root.drop-set = "";
             return;
@@ -406,7 +414,48 @@ export component CollectionsSection inherits Section {
                 && FrameDrag.y < pane.absolute-position.y + pane.visible-height
                 ? self.row-at(FrameDrag.y - pane.absolute-position.y)
                 : -1;
-            changed live-drop => { root.frame-drop = self.live-drop; }
+            changed live-drop => { root.frame-drop-on(self.live-drop); }
+            // A drag held near the top or the bottom of the rows in
+            // sight scrolls them, faster the nearer the edge, so a row
+            // out of sight can be reached: a collection dragged to a set,
+            // or frames to a collection. The band is a row and a half
+            // deep; past the edge, as fast as it goes.
+            property <length> edge: root.pitch * 1.5;
+            property <bool> frames-held: FrameDrag.active
+                && !root.collapsed-collections
+                && pane.visible-height > 0px
+                && FrameDrag.x >= pane.absolute-position.x
+                && FrameDrag.x < pane.absolute-position.x + pane.width
+                && FrameDrag.y >= pane.absolute-position.y
+                && FrameDrag.y < pane.absolute-position.y + pane.visible-height;
+            property <length> held-y: root.dragging ? root.drag-y
+                : self.frames-held ? FrameDrag.y - pane.absolute-position.y
+                : -1px;
+            property <bool> holding: root.dragging || self.frames-held;
+            // How far into a band the pointer is, -1 (up, at the edge)
+            // to 1 (down); 0 between them.
+            property <float> lean: !self.holding ? 0
+                : self.held-y < self.edge ? -min(1, (self.edge - self.held-y) / self.edge)
+                : self.held-y > pane.visible-height - self.edge
+                    ? min(1, (self.held-y - (pane.visible-height - self.edge)) / self.edge)
+                : 0;
+            property <length> scroll-room: max(0px, pane.content-height - pane.visible-height);
+            Timer {
+                interval: 16ms;
+                running: parent.lean != 0
+                    && (parent.lean < 0 ? pane.content-y < 0px : -pane.content-y < parent.scroll-room);
+                triggered => {
+                    let step = parent.lean * 12px;
+                    pane.content-y = -clamp(-pane.content-y + step, 0px, parent.scroll-room);
+                    // The rows moved under a pointer that did not: what
+                    // is under it now.
+                    if (root.dragging) {
+                        root.drop-at(root.drag-y - pane.content-y - rows.padding-top);
+                    } else if (parent.frames-held) {
+                        root.frame-drop-on(parent.row-at(parent.held-y));
+                    }
+                }
+            }
             function row-at(local-y: length) -> int {
                 let y = local-y - pane.content-y - rows.padding-top;
                 if (y < 0px) { return -1; }
@@ -442,6 +491,7 @@ export component CollectionsSection inherits Section {
                         menu(x, y) => { root.open-menu(l, x, y); }
                         drag-moved(y) => {
                             root.dragging = true;
+                            root.drag-y = rows.padding-top + i * root.pitch + y + pane.content-y;
                             root.drop-on(i, y);
                         }
                         drag-ended(y) => {
