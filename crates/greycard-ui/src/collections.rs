@@ -86,6 +86,11 @@ pub struct Store {
     /// The collections added to last, by id, the latest first: the
     /// folder's `recent.txt` (`greycard_library::collections::RECENT_FILE`).
     pub recent: Vec<String>,
+    /// The folders of the pane that hold nothing, as the folder's
+    /// `sets.txt` names them (`greycard_library::collection_sets`):
+    /// what keeps an empty folder there. One that holds a collection
+    /// is there by its set, and has no entry.
+    pub kept: Vec<String>,
     /// The index's rows whose hash is a member of any collection, each
     /// with the versions of it that are: a cell is marked when its own
     /// version is among its row's, so a version in a collection marks
@@ -141,6 +146,7 @@ impl Store {
             smart: folder.smart,
             stamps: folder.stamps,
             recent: greycard_library::collections::read_recent(&dir),
+            kept: greycard_library::collection_sets::read_kept(&dir),
             ..Store::default()
         };
         store.sort();
@@ -906,6 +912,9 @@ pub fn resolve(
         .collect();
     Ok(shown)
 }
+
+pub mod folders;
+pub use folders::Node;
 
 #[cfg(test)]
 mod tests;

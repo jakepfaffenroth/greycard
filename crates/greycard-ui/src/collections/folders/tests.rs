@@ -1,0 +1,293 @@
+use super::*;
+use crate::collections::{Collection, DIR, Smart};
+use crate::filter::Saved;
+use std::path::PathBuf;
+
+fn scratch(what: &str) -> PathBuf {
+    let dir = std::env::temp_dir().join(format!(
+        "greycard-collection-folders-{what}-{}-{}",
+        std::process::id(),
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    std::fs::create_dir_all(&dir).unwrap();
+    dunce::canonicalize(&dir).unwrap().join(DIR)
+}
+
+/// A store over `dir` holding collections named as typed, and smart
+/// ones after `|` in the list, each written.
+fn store(dir: &std::path::Path, names: &[&str]) -> Store {
+    let mut store = Store::load(dir.to_path_buf());
+    for typed in names {
+        if let Some(smart) = typed.strip_prefix('|') {
+            let s = Smart::new(smart, Saved::default(), None);
+            let id = s.id.clone();
+            store.smart.push(s);
+            store.save(&id);
+        } else {
+            let c = Collection::new(typed);
+            let id = c.id.clone();
+            store.list.push(c);
+            store.save(&id);
+        }
+    }
+    store.sort();
+    store
+}
+
+fn open(paths: &[&str]) -> BTreeSet<String> {
+    paths.iter().map(|p| p.to_string()).collect()
+}
+
+/// The tree as words: a folder `+path` (open) or `-path` (shut) or
+/// `.path` (nothing in it), a collection by its name, a smart one by
+/// `*name`, each indented by its depth.
+fn drawn(store: &Store, open: &BTreeSet<String>) -> Vec<String> {
+    store
+        .tree(open)
+        .into_iter()
+        .map(|n| match n {
+            Node::Folder {
+                path,
+                depth,
+                open,
+                filled,
+            } => {
+                let mark = if !filled {
+                    '.'
+                } else if open {
+                    '+'
+                } else {
+                    '-'
+                };
+                format!("{}{mark}{path}", "  ".repeat(depth))
+            }
+            Node::Collection { at, depth } => {
+                format!("{}{}", "  ".repeat(depth), store.list[at].name)
+            }
+            Node::Smart { at, depth } => {
+                format!("{}*{}", "  ".repeat(depth), store.smart[at].name)
+            }
+        })
+        .collect()
+}
+
+fn set_of(store: &Store, name: &str) -> String {
+    store
+        .list
+        .iter()
+        .find(|c| c.name == name)
+        .map(|c| c.set.clone())
+        .or_else(|| {
+            store
+                .smart
+                .iter()
+                .find(|s| s.name == name)
+                .map(|s| s.set.clone())
+        })
+        .unwrap()
+}
+
+#[test]
+fn the_tree_is_built_from_the_sets_folders_first_and_open_ones_unfolded() {
+    let dir = scratch("tree");
+    let s = store(
+        &dir,
+        &[
+            "Loose",
+            "Clients/2026/Cover",
+            "Clients/Acme",
+            "Clients/2025/Old",
+            "|Clients/Best",
+            "|Everything five",
+            "archive/x",
+        ],
+    );
+    // All shut: the top level only, folders by name, case aside.
+    assert_eq!(
+        drawn(&s, &open(&[])),
+        ["-archive", "-Clients", "Loose", "*Everything five"]
+    );
+    // Clients open, 2026 under it open too; 2025 shut.
+    assert_eq!(
+        drawn(&s, &open(&["Clients", "Clients/2026"])),
+        [
+            "-archive",
+            "+Clients",
+            "  -Clients/2025",
+            "  +Clients/2026",
+            "    Cover",
+            "  Acme",
+            "  *Best",
+            "Loose",
+            "*Everything five",
+        ]
+    );
+    // A folder open inside a shut one draws nothing.
+    assert_eq!(drawn(&s, &open(&["Clients/2026"]))[1], "-Clients");
+}
+
+/// A name with slashes from an older build is in its folders as it is,
+/// and its file is not rewritten by being drawn.
+#[test]
+fn an_older_name_with_slashes_shows_in_its_folders_untouched() {
+    let dir = scratch("older");
+    std::fs::create_dir_all(&dir).unwrap();
+    std::fs::write(
+        dir.join("abc.json"),
+        r#"{"version":1,"name":"Cover","set":"Clients/2026","made":1,"refs":[]}"#,
+    )
+    .unwrap();
+    let before = std::fs::read(dir.join("abc.json")).unwrap();
+    let s = Store::load(dir.clone());
+    assert_eq!(
+        drawn(&s, &open(&["Clients", "Clients/2026"])),
+        ["+Clients", "  +Clients/2026", "    Cover"]
+    );
+    assert_eq!(std::fs::read(dir.join("abc.json")).unwrap(), before);
+    assert!(!dir.join("sets.txt").exists());
+}
+
+#[test]
+fn an_empty_folder_is_kept_on_disk_and_read_back() {
+    let dir = scratch("empty");
+    let mut s = store(&dir, &["Clients/Acme"]);
+    assert_eq!(s.new_folder(" Later / Plans "), Some("Later/Plans".into()));
+    // There already: none.
+    assert_eq!(s.new_folder("Clients"), None);
+    assert_eq!(s.new_folder(" / "), None);
+    assert_eq!(s.kept, ["Later/Plans"]);
+    let again = Store::load(dir.clone());
+    assert_eq!(
+        drawn(&again, &open(&["Later"])),
+        ["-Clients", "+Later", "  .Later/Plans"]
+    );
+    // Filled, it needs no line; emptied again, it keeps its place.
+    let mut s = again;
+    let id = s.list[0].id.clone();
+    assert!(s.move_to(&id, "Later/Plans"));
+    assert_eq!(s.kept, ["Clients"]);
+    assert!(s.move_to(&id, ""));
+    assert_eq!(s.kept, ["Clients", "Later/Plans"]);
+    assert_eq!(
+        drawn(&Store::load(dir), &open(&[])),
+        [".Clients", "-Later", "Acme"]
+    );
+}
+
+#[test]
+fn renaming_a_folder_rewrites_every_set_under_it_nested_and_smart() {
+    let dir = scratch("rename");
+    let mut s = store(
+        &dir,
+        &[
+            "Clients/Acme",
+            "Clients/2026/Cover",
+            "Clients/2026/deep/Inner",
+            "|Clients/2026/Smart",
+            "Clientsville/Other",
+            "Loose",
+        ],
+    );
+    assert_eq!(
+        s.new_folder("Clients/2026/Empty"),
+        Some("Clients/2026/Empty".into())
+    );
+    assert_eq!(s.rename_folder("Clients/2026", "Work/Y2026"), Some(3));
+    assert_eq!(set_of(&s, "Cover"), "Work/Y2026");
+    assert_eq!(set_of(&s, "Inner"), "Work/Y2026/deep");
+    assert_eq!(set_of(&s, "Smart"), "Work/Y2026");
+    assert_eq!(set_of(&s, "Acme"), "Clients");
+    // A folder named alike is not under it.
+    assert_eq!(set_of(&s, "Other"), "Clientsville");
+    assert_eq!(set_of(&s, "Loose"), "");
+    assert_eq!(s.kept, ["Work/Y2026/Empty"]);
+    // On disk as well.
+    let again = Store::load(dir);
+    assert_eq!(set_of(&again, "Inner"), "Work/Y2026/deep");
+    assert_eq!(set_of(&again, "Smart"), "Work/Y2026");
+    assert!(again.folders().contains("Work/Y2026/Empty"));
+    // Refused: not there, blank, the same.
+    let mut s = again;
+    assert_eq!(s.rename_folder("Nowhere", "X"), None);
+    assert_eq!(s.rename_folder("Work", " "), None);
+    assert_eq!(s.rename_folder("Work", "Work"), None);
+    // Nor inside itself.
+    assert_eq!(s.rename_folder("Work", "Work/Inner"), None);
+    // Holding only a folder is holding something.
+    assert!(s.holds_any("Work"));
+    s.new_folder("Shell/Only").unwrap();
+    assert_eq!(s.held_in("Shell"), 0);
+    assert!(s.holds_any("Shell"));
+    assert!(!s.holds_any("Shell/Only"));
+}
+
+#[test]
+fn deleting_a_folder_moves_what_it_held_up_a_level_and_deletes_no_collection() {
+    let dir = scratch("delete");
+    let mut s = store(
+        &dir,
+        &[
+            "A/Top",
+            "A/B/Mid",
+            "A/B/C/Deep",
+            "|A/B/Smart",
+            "A/BB/Beside",
+        ],
+    );
+    s.new_folder("A/B/Empty").unwrap();
+    let count = s.list.len() + s.smart.len();
+    assert_eq!(s.held_in("A/B"), 3);
+    assert_eq!(s.delete_folder("A/B"), Some(3));
+    assert_eq!(s.list.len() + s.smart.len(), count);
+    assert_eq!(set_of(&s, "Mid"), "A");
+    assert_eq!(set_of(&s, "Smart"), "A");
+    assert_eq!(set_of(&s, "Deep"), "A/C");
+    assert_eq!(set_of(&s, "Beside"), "A/BB");
+    assert_eq!(set_of(&s, "Top"), "A");
+    assert!(!s.folders().contains("A/B"));
+    assert!(s.folders().contains("A/Empty"));
+    // A top-level folder's contents go to the top level.
+    assert_eq!(s.delete_folder("A"), Some(5));
+    assert_eq!(set_of(&s, "Deep"), "C");
+    assert_eq!(set_of(&s, "Top"), "");
+    assert_eq!(s.kept, ["Empty"]);
+    let again = Store::load(dir);
+    assert_eq!(set_of(&again, "Beside"), "BB");
+    assert_eq!(again.list.len() + again.smart.len(), count);
+    // An empty folder goes with nothing moved; one not there is none.
+    let mut s = again;
+    assert_eq!(s.delete_folder("Empty"), Some(0));
+    assert!(s.kept.is_empty());
+    assert_eq!(s.delete_folder("Empty"), None);
+}
+
+#[test]
+fn moving_a_collection_changes_its_set_and_keeps_its_name() {
+    let dir = scratch("move");
+    let mut s = store(&dir, &["Clients/Acme", "|Saved"]);
+    let acme = s.list[0].id.clone();
+    let saved = s.smart[0].id.clone();
+    assert!(s.move_to(&acme, "Archive/2025"));
+    assert!(s.move_to(&saved, "Archive"));
+    // Where it is already: nothing.
+    assert!(!s.move_to(&saved, "Archive"));
+    assert!(!s.move_to("no-such-id", "Archive"));
+    let again = Store::load(dir);
+    assert_eq!(set_of(&again, "Acme"), "Archive/2025");
+    assert_eq!(set_of(&again, "Saved"), "Archive");
+    // The folder it left stays, empty.
+    assert!(again.folders().contains("Clients"));
+}
+
+#[test]
+fn the_open_folders_follow_a_rename_and_a_delete() {
+    let o = open(&["A", "A/B", "A/B/C", "AB"]);
+    assert_eq!(renamed_open(&o, "A/B", "Z"), open(&["A", "Z", "Z/C", "AB"]));
+    assert_eq!(deleted_open(&o, "A/B"), open(&["A", "A/C", "AB"]));
+    assert_eq!(deleted_open(&o, "A"), open(&["B", "B/C", "AB"]));
+    assert_eq!(typed_in(""), "");
+    assert_eq!(typed_in("A/B"), "A/B/");
+}

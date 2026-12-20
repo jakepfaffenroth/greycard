@@ -2408,5 +2408,195 @@ fn a_frame_taken_out_of_another_collection_moves_nothing() {
     assert_eq!(state.borrow().views.view, View::Collection { id });
     assert_eq!(shoot_names(&state.borrow()).len(), 5);
     assert_eq!(on_screen(&state.borrow()), "y.tif");
+/// The pane's tree as words: a folder `+path` or `-path`, a collection
+/// by its name, indented by its depth.
+fn lines(app: &App) -> Vec<String> {
+    let rows = app.get_collection_lines();
+    (0..rows.row_count())
+        .map(|r| rows.row_data(r).unwrap())
+        .map(|l| {
+            let pad = "  ".repeat(l.depth as usize);
+            if l.folder {
+                format!("{pad}{}{}", if l.expanded { '+' } else { '-' }, l.path)
+            } else {
+                format!("{pad}{}", l.chip.name)
+            }
+        })
+        .collect()
+}
+
+/// A collection made by name, written, its id.
+fn made_empty(s: &Setup, typed: &str) -> String {
+    let mut st = s.state.borrow_mut();
+    let c = Collection::new(typed);
+    let id = c.id.clone();
+    st.views.collections.list.push(c);
+    st.views.collections.sort();
+    st.views.collections.save(&id);
+    id
+}
+
+fn set_on_disk(s: &Setup, id: &str) -> String {
+    file_of(s, id)["set"].as_str().unwrap().to_string()
+}
+
+/// The middle of a folder's row in the pane.
+fn folder_middle(app: &App, path: &str) -> (f32, f32) {
+    middle_of(app, &format!("folder:{path}"))
+}
+
+#[test]
+fn the_pane_draws_folders_that_open_and_shut_and_keep_their_state() {
+    let s = setup("folder-tree");
+    let (app, state) = (&s.app, &s.state);
+    made_empty(&s, "Clients/2026/Cover");
+    made_empty(&s, "Loose");
+    show(&state.borrow(), app);
+    assert_eq!(lines(app), ["-Clients", "Loose"]);
+    // A click on the folder's row opens it; on its triangle too.
+    let (x, y) = folder_middle(app, "Clients");
+    click(app, x, y);
+    assert_eq!(lines(app), ["+Clients", "  -Clients/2026", "Loose"]);
+    app.invoke_collection_folder_toggled("Clients/2026".into());
+    assert_eq!(
+        lines(app),
+        ["+Clients", "  +Clients/2026", "    Cover", "Loose"]
+    );
+    let open: Vec<String> = state
+        .borrow()
+        .views
+        .collections_held
+        .open
+        .iter()
+        .cloned()
+        .collect();
+    assert_eq!(open, ["Clients", "Clients/2026"]);
+    // Shut, the folder under it stays open for the next time.
+    app.invoke_collection_folder_toggled("Clients".into());
+    assert_eq!(lines(app), ["-Clients", "Loose"]);
+    app.invoke_collection_folder_toggled("Clients".into());
+    assert_eq!(lines(app)[2], "    Cover");
+    // The flat list the strip's menu reads is as it was.
+    assert_eq!(app.get_collections().row_count(), 2);
+    teardown(s);
+}
+
+#[test]
+fn a_collection_dragged_onto_a_folder_takes_it_as_its_set() {
+    let s = setup("folder-drag");
+    let (app, state) = (&s.app, &s.state);
+    let acme = made_empty(&s, "Acme");
+    made_empty(&s, "Zed");
+    state
+        .borrow_mut()
+        .views
+        .collections
+        .new_folder("Clients")
+        .unwrap();
+    show(&state.borrow(), app);
+    assert_eq!(lines(app), ["-Clients", "Acme", "Zed"]);
+    let (ax, ay) = middle_of(app, &acme);
+    let (_, fy) = folder_middle(app, "Clients");
+    crate::testing::drag(app, &[(ax, ay), (ax, ay - 10.0), (ax, fy)]);
+    assert_eq!(set_on_disk(&s, &acme), "Clients");
+    // The folder it went into opened to show it.
+    assert_eq!(lines(app), ["+Clients", "  Acme", "Zed"]);
+    // And out again, onto a row at the top level.
+    let (ax, ay) = middle_of(app, &acme);
+    let (_, zy) = middle_of(app, &made_id(&s, "Zed"));
+    crate::testing::drag(app, &[(ax, ay), (ax, ay + 10.0), (ax, zy)]);
+    assert_eq!(set_on_disk(&s, &acme), "");
+    // The folder it left stays, empty.
+    assert_eq!(lines(app), ["+Clients", "Acme", "Zed"]);
+    // A drag that is only a click opens it rather than moving it.
+    let (ax, ay) = middle_of(app, &acme);
+    crate::testing::drag(app, &[(ax, ay), (ax, ay + 2.0)]);
+    land_sent(state, app, &s.worker);
+    assert_eq!(state.borrow().views.view.collection(), Some(acme.as_str()));
+    teardown(s);
+}
+
+fn made_id(s: &Setup, name: &str) -> String {
+    s.state
+        .borrow()
+        .views
+        .collections
+        .list
+        .iter()
+        .find(|c| c.name == name)
+        .unwrap()
+        .id
+        .clone()
+}
+
+#[test]
+fn the_folder_menu_makes_renames_and_deletes_folders() {
+    let s = setup("folder-menu");
+    let (app, state) = (&s.app, &s.state);
+    let cover = made_empty(&s, "Clients/2026/Cover");
+    show(&state.borrow(), app);
+    // New folder..., in Clients: typed under it.
+    app.invoke_collection_folder_new("Clients".into());
+    assert_eq!(app.get_collection_sheet_name(), "Clients/");
+    app.set_collection_sheet_name("Clients/Acme".into());
+    app.invoke_collection_sheet_done();
+    assert!(!app.get_collection_sheet_open());
+    assert_eq!(
+        lines(app),
+        ["+Clients", "  -Clients/2026", "  -Clients/Acme"]
+    );
+    // One there already: said, and the sheet stays.
+    app.invoke_collection_folder_new("".into());
+    app.set_collection_sheet_name("Clients".into());
+    app.invoke_collection_sheet_done();
+    assert!(app.get_collection_sheet_open());
+    assert!(!app.get_collection_sheet_error().is_empty());
+    app.set_collection_sheet_open(false);
+    state.borrow_mut().views.collections_held.asked = None;
+    // New collection here...: named under the folder.
+    app.invoke_collection_folder_new_collection("Clients/Acme".into());
+    assert_eq!(app.get_collection_sheet_name(), "Clients/Acme/");
+    app.set_collection_sheet_name("Clients/Acme/Prints".into());
+    app.invoke_collection_sheet_done();
+    let prints = made_id(&s, "Prints");
+    assert_eq!(set_on_disk(&s, &prints), "Clients/Acme");
+    // Its folder opened to show it.
+    assert!(lines(app).contains(&"    Prints".to_string()));
+    // Rename folder...: everything under it moves, the open state too.
+    app.invoke_collection_folder_toggled("Clients/2026".into());
+    app.invoke_collection_folder_rename("Clients".into());
+    assert_eq!(app.get_collection_sheet_name(), "Clients");
+    app.set_collection_sheet_name("Work".into());
+    app.invoke_collection_sheet_done();
+    assert_eq!(set_on_disk(&s, &cover), "Work/2026");
+    assert_eq!(set_on_disk(&s, &prints), "Work/Acme");
+    assert_eq!(
+        lines(app),
+        [
+            "+Work",
+            "  +Work/2026",
+            "    Cover",
+            "  +Work/Acme",
+            "    Prints"
+        ]
+    );
+    // Delete folder... on one that holds collections asks first; its
+    // contents move up a level and no collection is deleted.
+    app.invoke_collection_folder_delete("Work".into());
+    assert!(app.get_collection_sheet_open());
+    app.invoke_collection_sheet_done();
+    assert_eq!(set_on_disk(&s, &cover), "2026");
+    assert_eq!(set_on_disk(&s, &prints), "Acme");
+    assert_eq!(state.borrow().views.collections.list.len(), 2);
+    // An empty one goes at once.
+    state
+        .borrow_mut()
+        .views
+        .collections
+        .new_folder("Empty")
+        .unwrap();
+    app.invoke_collection_folder_delete("Empty".into());
+    assert!(!app.get_collection_sheet_open());
+    assert!(!state.borrow().views.collections.folders().contains("Empty"));
     teardown(s);
 }

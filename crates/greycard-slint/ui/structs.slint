@@ -497,6 +497,22 @@ export struct CollectionChip {
     order: string,
 }
 
+/// A row of the collections pane's tree: a folder, by its path, or a
+/// collection in its folder, `depth` folders in from the top level.
+export struct CollectionLine {
+    /// A folder's row, not a collection's.
+    folder: bool,
+    /// A folder's path, slashed (`Clients/2026`); its own name is
+    /// `chip.name`.
+    path: string,
+    depth: int,
+    /// A folder open, and whether it holds anything to open.
+    expanded: bool,
+    children: bool,
+    /// The collection; for a folder, only its name.
+    chip: CollectionChip,
+}
+
 /// A collection offered by Add to collection: its name, sets and all,
 /// and its id, which a pick hands back.
 export struct CollectionChoice {

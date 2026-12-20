@@ -951,6 +951,30 @@ msgstr ""
 msgid "smart collection"
 msgstr ""
 
+#. Spoken by a screen reader: the kind of a row in the collections list
+#: crates/greycard-slint/ui/panel/collections.slint
+msgid "collection folder"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/collections.slint
+msgid "New folder..."
+msgstr ""
+
+#. A collection folder's menu: a new collection made inside it
+#: crates/greycard-slint/ui/panel/collections.slint
+msgid "New collection here..."
+msgstr ""
+
+#. A collection folder's menu
+#: crates/greycard-slint/ui/panel/collections.slint
+msgid "Rename folder..."
+msgstr ""
+
+#. A collection folder's menu: its contents move up a level
+#: crates/greycard-slint/ui/panel/collections.slint
+msgid "Delete folder..."
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/collections.slint
 msgid "COLLECTIONS"
 msgstr ""
@@ -7065,6 +7089,75 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs
 msgid "deleted {name}; no frame was touched"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "deleted the folder {name}"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "deleted the folder {name}; {n} collection moved up a level"
+msgid_plural "deleted the folder {name}; {n} collections moved up a level"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "moved {name} to the top level"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "moved {name} to {folder}"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "New folder"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "Use slashes to nest folders (e.g., Clients/2026)."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "Rename folder"
+msgstr ""
+
+#. The collection sheet, renaming a folder of collections
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "Everything in it moves with it. Use slashes to nest folders."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "Its {n} collection moves up a level. No collection is deleted."
+msgid_plural "Its {n} collections move up a level. No collection is deleted."
+msgstr[0] ""
+msgstr[1] ""
+
+#. The collection sheet: a folder holding only folders deleted
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "Its folders move up a level."
+msgstr ""
+
+#. The collection sheet: a folder renamed to a path inside itself
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "A folder cannot go inside itself."
+msgstr ""
+
+#. The collection sheet's field, naming a folder of collections
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "Name, or Folder/Name"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "made the folder {name}"
+msgstr ""
+
+#. The collection sheet: the folder typed is there already
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "There is a folder called \"{name}\" already."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "renamed the folder to {name}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs
