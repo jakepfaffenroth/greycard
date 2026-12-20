@@ -80,6 +80,16 @@ that folder, a collection's row the folder it sits in, and past the
 list the top level, which lights the list's border. Folders themselves
 do not drag; Rename folder... moves one.
 
+## Totals
+
+A set's row shows, muted at its right as a collection's count is, how
+many frames the hand-filled collections inside it hold at any depth.
+A frame is counted once however many of them hold it, since the total
+answers how many pictures are in there, not how many memberships;
+smart collections hold no frames of their own and add nothing. None
+shows no number. Only the set rows drawn are counted, in one pass over
+the collections each time the pane is shown.
+
 ## Not verified
 
 The drag is tested by pointer events in the test backend, not by hand

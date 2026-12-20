@@ -332,8 +332,13 @@ fn lines_of(
             chip,
         }
     };
-    store
-        .tree(open)
+    let nodes = store.tree(open);
+    // Each set row drawn with its total, in one pass over the store.
+    let totals = store.frames_in(nodes.iter().filter_map(|n| match n {
+        Node::Set { path, .. } => Some(path.as_str()),
+        _ => None,
+    }));
+    nodes
         .into_iter()
         .filter_map(|node| match node {
             Node::Set {
@@ -348,6 +353,7 @@ fn lines_of(
                 children: filled,
                 chip: CollectionChip {
                     name: leaf(&path).into(),
+                    count: totals.get(&path).copied().unwrap_or(0) as i32,
                     ..Default::default()
                 },
                 path: path.into(),

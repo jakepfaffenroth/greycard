@@ -291,3 +291,52 @@ fn the_open_sets_follow_a_rename_and_a_delete() {
     assert_eq!(typed_in(""), "");
     assert_eq!(typed_in("A/B"), "A/B/");
 }
+
+/// Collection `name`'s frames set to `frames`, hashes with an optional
+/// `@version`.
+fn holding(store: &mut Store, name: &str, frames: &[&str]) {
+    let c = store.list.iter_mut().find(|c| c.name == name).unwrap();
+    c.refs = frames
+        .iter()
+        .map(|f| {
+            let (hash, version) = match f.split_once('@') {
+                Some((h, v)) => (h, Some(v.to_string())),
+                None => (*f, None),
+            };
+            crate::collections::Reference {
+                hash: hash.into(),
+                hint: format!("{hash}.ARW"),
+                version,
+            }
+        })
+        .collect();
+}
+
+#[test]
+fn a_set_totals_the_distinct_frames_of_its_collections_at_any_depth() {
+    let dir = scratch("totals");
+    let mut s = store(
+        &dir,
+        &[
+            "Clients/2026/Cover",
+            "Clients/Acme",
+            "Clients/Empty",
+            "|Clients/Best",
+            "Loose",
+            "archive/x",
+        ],
+    );
+    holding(&mut s, "Cover", &["a", "b", "b@v1"]);
+    // `a` in both: once in Clients.
+    holding(&mut s, "Acme", &["a", "c"]);
+    holding(&mut s, "Loose", &["a", "z"]);
+    let totals = s.frames_in(["Clients", "Clients/2026", "archive", "Later"]);
+    assert_eq!(totals["Clients"], 4);
+    assert_eq!(totals["Clients/2026"], 3);
+    // Nothing held, or a set none is in: none.
+    assert_eq!(totals["archive"], 0);
+    assert_eq!(totals["Later"], 0);
+    // Only the sets asked for.
+    assert_eq!(totals.len(), 4);
+    assert!(s.frames_in([]).is_empty());
+}

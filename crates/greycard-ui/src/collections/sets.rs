@@ -4,13 +4,13 @@
 //! and a collection moved into one. A set is grouping only: none of
 //! this touches a frame, and none of it deletes a collection.
 
-use std::collections::{BTreeMap, BTreeSet, HashMap};
+use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use greycard_library::collection_sets::{
     clean, kept_for, leaf, lifted, parent, renamed, sets_of, within, write_kept,
 };
 
-use super::Store;
+use super::{Pair, Reference, Store};
 
 /// A row of the pane's tree, in the order it is drawn.
 #[derive(Debug, Clone, PartialEq, Eq)]
@@ -63,6 +63,31 @@ impl Store {
     /// holds, at any depth.
     pub fn held_in(&self, path: &str) -> usize {
         self.item_sets().iter().filter(|s| within(s, path)).count()
+    }
+
+    /// How many frames the hand-filled collections in each set of
+    /// `paths` hold, at any depth, a frame in two of them once. One
+    /// pass over the collections, each frame put in every set of
+    /// `paths` it is under; a smart collection holds none.
+    pub fn frames_in<'a>(
+        &self,
+        paths: impl IntoIterator<Item = &'a str>,
+    ) -> HashMap<String, usize> {
+        let mut held: HashMap<&str, HashSet<Pair<'_>>> =
+            paths.into_iter().map(|p| (p, HashSet::new())).collect();
+        for c in &self.list {
+            let set = clean(&c.set);
+            let mut at = set.as_str();
+            while !at.is_empty() {
+                if let Some(frames) = held.get_mut(at) {
+                    frames.extend(c.refs.iter().map(Reference::pair));
+                }
+                at = parent(at);
+            }
+        }
+        held.into_iter()
+            .map(|(p, frames)| (p.to_string(), frames.len()))
+            .collect()
     }
 
     /// The empty ones among `all` kept, so every set of it lasts;

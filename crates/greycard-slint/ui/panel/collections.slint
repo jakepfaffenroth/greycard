@@ -1,6 +1,7 @@
 // The collections in the grid's left pane, under the roots and the
 // folders, as a tree: the sets the collections name (and the empty ones
-// kept), each opening and shutting with its triangle, and in each the
+// kept), each opening and shutting with its triangle and with the
+// frames its collections hold at its right, each once, and in each the
 // collections, a row a collection with its frame count at its right,
 // the smart ones (saved filters) after the rest with a mark of their
 // own, the one open lit. At the foot a way to make one. A right-click
@@ -52,7 +53,8 @@ component CollectionRow inherits Rectangle {
     // Spoken by a screen reader: the kind of a row in the collections list
     accessible-description: root.line.is-set ? @tr("collection set")
         : root.line.chip.smart ? @tr("smart collection") : @tr("collection");
-    accessible-value: root.line.is-set || root.line.chip.smart ? "" : root.line.chip.count;
+    accessible-value: root.line.chip.smart || (root.line.is-set && root.line.chip.count == 0) ? ""
+        : root.line.chip.count;
     accessible-expandable: root.line.is-set && root.line.children;
     accessible-expanded: root.line.is-set && root.line.expanded;
     accessible-item-selectable: !root.line.is-set;
@@ -166,7 +168,8 @@ component CollectionRow inherits Rectangle {
                 vertical-alignment: center;
                 horizontal-stretch: 0;
             }
-            if !root.line.is-set && !root.line.chip.smart: Text {
+            // A set's: the distinct frames of its collections, hidden at none.
+            if !root.line.chip.smart && (!root.line.is-set || root.line.chip.count > 0): Text {
                 text: root.line.chip.count;
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;

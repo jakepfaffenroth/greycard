@@ -2603,3 +2603,48 @@ fn the_set_menu_makes_renames_and_deletes_sets() {
     assert!(!state.borrow().views.collections.sets().contains("Empty"));
     teardown(s);
 }
+
+#[test]
+fn a_set_row_carries_the_frames_of_its_collections_each_once() {
+    let s = setup("set-totals");
+    let (app, state) = (&s.app, &s.state);
+    let cover = made_empty(&s, "Clients/2026/Cover");
+    let acme = made_empty(&s, "Clients/Acme");
+    made_empty(&s, "Later/Empty");
+    {
+        let mut st = state.borrow_mut();
+        let store = &mut st.views.collections;
+        let r = |hash: &str| crate::collections::Reference {
+            hash: hash.into(),
+            hint: format!("{hash}.ARW"),
+            version: None,
+        };
+        // `a` in both: once in Clients.
+        for (id, refs) in [(&cover, [r("a"), r("b")]), (&acme, [r("a"), r("c")])] {
+            store.list.iter_mut().find(|c| &c.id == id).unwrap().refs = refs.to_vec();
+        }
+    }
+    show(&state.borrow(), app);
+    let totals = |app: &App| -> Vec<(String, i32)> {
+        let rows = app.get_collection_lines();
+        (0..rows.row_count())
+            .map(|r| rows.row_data(r).unwrap())
+            .filter(|l| l.is_set)
+            .map(|l| (l.path.to_string(), l.chip.count))
+            .collect()
+    };
+    assert_eq!(
+        totals(app),
+        [("Clients".to_string(), 3), ("Later".to_string(), 0)]
+    );
+    app.invoke_collection_set_toggled("Clients".into());
+    assert_eq!(
+        totals(app),
+        [
+            ("Clients".to_string(), 3),
+            ("Clients/2026".to_string(), 2),
+            ("Later".to_string(), 0),
+        ]
+    );
+    teardown(s);
+}
