@@ -5,7 +5,7 @@ use std::path::PathBuf;
 
 fn scratch(what: &str) -> PathBuf {
     let dir = std::env::temp_dir().join(format!(
-        "greycard-collection-folders-{what}-{}-{}",
+        "greycard-collection-sets-{what}-{}-{}",
         std::process::id(),
         std::time::SystemTime::now()
             .duration_since(std::time::UNIX_EPOCH)
@@ -41,7 +41,7 @@ fn open(paths: &[&str]) -> BTreeSet<String> {
     paths.iter().map(|p| p.to_string()).collect()
 }
 
-/// The tree as words: a folder `+path` (open) or `-path` (shut) or
+/// The tree as words: a set `+path` (open) or `-path` (shut) or
 /// `.path` (nothing in it), a collection by its name, a smart one by
 /// `*name`, each indented by its depth.
 fn drawn(store: &Store, open: &BTreeSet<String>) -> Vec<String> {
@@ -49,7 +49,7 @@ fn drawn(store: &Store, open: &BTreeSet<String>) -> Vec<String> {
         .tree(open)
         .into_iter()
         .map(|n| match n {
-            Node::Folder {
+            Node::Set {
                 path,
                 depth,
                 open,
@@ -91,7 +91,7 @@ fn set_of(store: &Store, name: &str) -> String {
 }
 
 #[test]
-fn the_tree_is_built_from_the_sets_folders_first_and_open_ones_unfolded() {
+fn the_tree_is_built_from_the_sets_sets_first_and_open_ones_unfolded() {
     let dir = scratch("tree");
     let s = store(
         &dir,
@@ -105,7 +105,7 @@ fn the_tree_is_built_from_the_sets_folders_first_and_open_ones_unfolded() {
             "archive/x",
         ],
     );
-    // All shut: the top level only, folders by name, case aside.
+    // All shut: the top level only, sets by name, case aside.
     assert_eq!(
         drawn(&s, &open(&[])),
         ["-archive", "-Clients", "Loose", "*Everything five"]
@@ -125,14 +125,14 @@ fn the_tree_is_built_from_the_sets_folders_first_and_open_ones_unfolded() {
             "*Everything five",
         ]
     );
-    // A folder open inside a shut one draws nothing.
+    // A set open inside a shut one draws nothing.
     assert_eq!(drawn(&s, &open(&["Clients/2026"]))[1], "-Clients");
 }
 
-/// A name with slashes from an older build is in its folders as it is,
+/// A name with slashes from an older build is in its sets as it is,
 /// and its file is not rewritten by being drawn.
 #[test]
-fn an_older_name_with_slashes_shows_in_its_folders_untouched() {
+fn an_older_name_with_slashes_shows_in_its_sets_untouched() {
     let dir = scratch("older");
     std::fs::create_dir_all(&dir).unwrap();
     std::fs::write(
@@ -151,13 +151,13 @@ fn an_older_name_with_slashes_shows_in_its_folders_untouched() {
 }
 
 #[test]
-fn an_empty_folder_is_kept_on_disk_and_read_back() {
+fn an_empty_set_is_kept_on_disk_and_read_back() {
     let dir = scratch("empty");
     let mut s = store(&dir, &["Clients/Acme"]);
-    assert_eq!(s.new_folder(" Later / Plans "), Some("Later/Plans".into()));
+    assert_eq!(s.new_set(" Later / Plans "), Some("Later/Plans".into()));
     // There already: none.
-    assert_eq!(s.new_folder("Clients"), None);
-    assert_eq!(s.new_folder(" / "), None);
+    assert_eq!(s.new_set("Clients"), None);
+    assert_eq!(s.new_set(" / "), None);
     assert_eq!(s.kept, ["Later/Plans"]);
     let again = Store::load(dir.clone());
     assert_eq!(
@@ -178,7 +178,7 @@ fn an_empty_folder_is_kept_on_disk_and_read_back() {
 }
 
 #[test]
-fn renaming_a_folder_rewrites_every_set_under_it_nested_and_smart() {
+fn renaming_a_set_rewrites_every_set_under_it_nested_and_smart() {
     let dir = scratch("rename");
     let mut s = store(
         &dir,
@@ -192,15 +192,15 @@ fn renaming_a_folder_rewrites_every_set_under_it_nested_and_smart() {
         ],
     );
     assert_eq!(
-        s.new_folder("Clients/2026/Empty"),
+        s.new_set("Clients/2026/Empty"),
         Some("Clients/2026/Empty".into())
     );
-    assert_eq!(s.rename_folder("Clients/2026", "Work/Y2026"), Some(3));
+    assert_eq!(s.rename_set("Clients/2026", "Work/Y2026"), Some(3));
     assert_eq!(set_of(&s, "Cover"), "Work/Y2026");
     assert_eq!(set_of(&s, "Inner"), "Work/Y2026/deep");
     assert_eq!(set_of(&s, "Smart"), "Work/Y2026");
     assert_eq!(set_of(&s, "Acme"), "Clients");
-    // A folder named alike is not under it.
+    // A set named alike is not under it.
     assert_eq!(set_of(&s, "Other"), "Clientsville");
     assert_eq!(set_of(&s, "Loose"), "");
     assert_eq!(s.kept, ["Work/Y2026/Empty"]);
@@ -208,24 +208,24 @@ fn renaming_a_folder_rewrites_every_set_under_it_nested_and_smart() {
     let again = Store::load(dir);
     assert_eq!(set_of(&again, "Inner"), "Work/Y2026/deep");
     assert_eq!(set_of(&again, "Smart"), "Work/Y2026");
-    assert!(again.folders().contains("Work/Y2026/Empty"));
+    assert!(again.sets().contains("Work/Y2026/Empty"));
     // Refused: not there, blank, the same.
     let mut s = again;
-    assert_eq!(s.rename_folder("Nowhere", "X"), None);
-    assert_eq!(s.rename_folder("Work", " "), None);
-    assert_eq!(s.rename_folder("Work", "Work"), None);
+    assert_eq!(s.rename_set("Nowhere", "X"), None);
+    assert_eq!(s.rename_set("Work", " "), None);
+    assert_eq!(s.rename_set("Work", "Work"), None);
     // Nor inside itself.
-    assert_eq!(s.rename_folder("Work", "Work/Inner"), None);
-    // Holding only a folder is holding something.
+    assert_eq!(s.rename_set("Work", "Work/Inner"), None);
+    // Holding only a set is holding something.
     assert!(s.holds_any("Work"));
-    s.new_folder("Shell/Only").unwrap();
+    s.new_set("Shell/Only").unwrap();
     assert_eq!(s.held_in("Shell"), 0);
     assert!(s.holds_any("Shell"));
     assert!(!s.holds_any("Shell/Only"));
 }
 
 #[test]
-fn deleting_a_folder_moves_what_it_held_up_a_level_and_deletes_no_collection() {
+fn deleting_a_set_moves_what_it_held_up_a_level_and_deletes_no_collection() {
     let dir = scratch("delete");
     let mut s = store(
         &dir,
@@ -237,31 +237,31 @@ fn deleting_a_folder_moves_what_it_held_up_a_level_and_deletes_no_collection() {
             "A/BB/Beside",
         ],
     );
-    s.new_folder("A/B/Empty").unwrap();
+    s.new_set("A/B/Empty").unwrap();
     let count = s.list.len() + s.smart.len();
     assert_eq!(s.held_in("A/B"), 3);
-    assert_eq!(s.delete_folder("A/B"), Some(3));
+    assert_eq!(s.delete_set("A/B"), Some(3));
     assert_eq!(s.list.len() + s.smart.len(), count);
     assert_eq!(set_of(&s, "Mid"), "A");
     assert_eq!(set_of(&s, "Smart"), "A");
     assert_eq!(set_of(&s, "Deep"), "A/C");
     assert_eq!(set_of(&s, "Beside"), "A/BB");
     assert_eq!(set_of(&s, "Top"), "A");
-    assert!(!s.folders().contains("A/B"));
-    assert!(s.folders().contains("A/Empty"));
-    // A top-level folder's contents go to the top level.
-    assert_eq!(s.delete_folder("A"), Some(5));
+    assert!(!s.sets().contains("A/B"));
+    assert!(s.sets().contains("A/Empty"));
+    // A top-level set's contents go to the top level.
+    assert_eq!(s.delete_set("A"), Some(5));
     assert_eq!(set_of(&s, "Deep"), "C");
     assert_eq!(set_of(&s, "Top"), "");
     assert_eq!(s.kept, ["Empty"]);
     let again = Store::load(dir);
     assert_eq!(set_of(&again, "Beside"), "BB");
     assert_eq!(again.list.len() + again.smart.len(), count);
-    // An empty folder goes with nothing moved; one not there is none.
+    // An empty set goes with nothing moved; one not there is none.
     let mut s = again;
-    assert_eq!(s.delete_folder("Empty"), Some(0));
+    assert_eq!(s.delete_set("Empty"), Some(0));
     assert!(s.kept.is_empty());
-    assert_eq!(s.delete_folder("Empty"), None);
+    assert_eq!(s.delete_set("Empty"), None);
 }
 
 #[test]
@@ -278,12 +278,12 @@ fn moving_a_collection_changes_its_set_and_keeps_its_name() {
     let again = Store::load(dir);
     assert_eq!(set_of(&again, "Acme"), "Archive/2025");
     assert_eq!(set_of(&again, "Saved"), "Archive");
-    // The folder it left stays, empty.
-    assert!(again.folders().contains("Clients"));
+    // The set it left stays, empty.
+    assert!(again.sets().contains("Clients"));
 }
 
 #[test]
-fn the_open_folders_follow_a_rename_and_a_delete() {
+fn the_open_sets_follow_a_rename_and_a_delete() {
     let o = open(&["A", "A/B", "A/B/C", "AB"]);
     assert_eq!(renamed_open(&o, "A/B", "Z"), open(&["A", "Z", "Z/C", "AB"]));
     assert_eq!(deleted_open(&o, "A/B"), open(&["A", "A/C", "AB"]));

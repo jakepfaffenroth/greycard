@@ -1,21 +1,21 @@
-//! The folders of the collections pane: the sets a collection sits in
+//! The sets of the collections pane: the sets a collection sits in
 //! (`Collection::set`, a slash path such as `Clients/2026`) read as a
-//! tree, and the few folders that hold nothing kept beside the
+//! tree, and the few sets that hold nothing kept beside the
 //! collections so they last.
 //!
-//! A folder is grouping only. It has no file of its own: one that holds
+//! A set is grouping only. It has no file of its own: one that holds
 //! a collection or a smart collection, at any depth, is there because
 //! the set path names it, so the collection files stay as they always
 //! were and a name typed with slashes in an older build shows up in its
-//! folders as it is. A folder with nothing in it is named in
+//! sets as it is. A set with nothing in it is named in
 //! [`KEPT_FILE`], one path a line, beside `recent.txt`; that list is
-//! kept to the least that says it, so a folder that has something in
+//! kept to the least that says it, so a set that has something in
 //! it, or an empty one under another empty one that is named, has no
 //! line.
 //!
-//! A folder stays until it is deleted: a collection moved out of the
-//! last folder that held it leaves the folder empty rather than gone.
-//! Renaming a folder rewrites the set of everything under it; deleting
+//! A set stays until it is deleted: a collection moved out of the
+//! last set that held it leaves the set empty rather than gone.
+//! Renaming a set rewrites the set of everything under it; deleting
 //! one moves what it held up a level and never deletes a collection.
 
 use std::collections::BTreeSet;
@@ -23,12 +23,12 @@ use std::path::Path;
 
 use crate::collections::write_atomic;
 
-/// The file in the collections folder naming the folders that hold
+/// The file in the collections folder naming the sets that hold
 /// nothing. Its name has neither end a collection's file has, so
 /// `read_folder` passes it over.
 pub const KEPT_FILE: &str = "sets.txt";
 
-/// A folder path as typed, cleaned: pieces trimmed, empty ones gone,
+/// A set path as typed, cleaned: pieces trimmed, empty ones gone,
 /// joined by single slashes. `" Clients//2026 /"` is `Clients/2026`;
 /// a path of nothing is the top level, `""`.
 pub fn clean(typed: &str) -> String {
@@ -40,22 +40,22 @@ pub fn clean(typed: &str) -> String {
         .join("/")
 }
 
-/// The folder `path` is in: `""` for one at the top level.
+/// The set `path` is in: `""` for one at the top level.
 pub fn parent(path: &str) -> &str {
     path.rsplit_once('/').map_or("", |(p, _)| p)
 }
 
-/// The last piece of `path`: the folder's own name.
+/// The last piece of `path`: the set's own name.
 pub fn leaf(path: &str) -> &str {
     path.rsplit_once('/').map_or(path, |(_, l)| l)
 }
 
-/// `name` inside the folder `folder`, `""` the top level.
-pub fn join(folder: &str, name: &str) -> String {
-    match (folder.is_empty(), name.is_empty()) {
+/// `name` inside the set `path`, `""` the top level.
+pub fn join(path: &str, name: &str) -> String {
+    match (path.is_empty(), name.is_empty()) {
         (true, _) => name.to_string(),
-        (_, true) => folder.to_string(),
-        _ => format!("{folder}/{name}"),
+        (_, true) => path.to_string(),
+        _ => format!("{path}/{name}"),
     }
 }
 
@@ -64,17 +64,15 @@ pub fn depth(path: &str) -> usize {
     path.matches('/').count()
 }
 
-/// Whether the set `set` is the folder `folder` or inside it, at any
+/// Whether the set `set` is the set `path` or inside it, at any
 /// depth. Every set is within the top level.
-pub fn within(set: &str, folder: &str) -> bool {
-    folder.is_empty()
-        || set == folder
-        || (set.len() > folder.len()
-            && set.starts_with(folder)
-            && set.as_bytes()[folder.len()] == b'/')
+pub fn within(set: &str, path: &str) -> bool {
+    path.is_empty()
+        || set == path
+        || (set.len() > path.len() && set.starts_with(path) && set.as_bytes()[path.len()] == b'/')
 }
 
-/// `set` with the folder `from` renamed to `to`: the folder itself, or
+/// `set` with the set `from` renamed to `to`: the set itself, or
 /// one under it, with its start rewritten. None for a set outside it.
 pub fn renamed(set: &str, from: &str, to: &str) -> Option<String> {
     if from.is_empty() || !within(set, from) {
@@ -83,23 +81,23 @@ pub fn renamed(set: &str, from: &str, to: &str) -> Option<String> {
     Some(join(to, set[from.len()..].trim_start_matches('/')))
 }
 
-/// `set` with the folder `folder` taken out of it, what it held moved
-/// up a level: the folder's own contents into its parent, a folder
+/// `set` with the set `path` taken out of it, what it held moved
+/// up a level: the set's own contents into its parent, a set
 /// under it into the parent under the same name. None for a set
 /// outside it.
-pub fn lifted(set: &str, folder: &str) -> Option<String> {
-    if folder.is_empty() || !within(set, folder) {
+pub fn lifted(set: &str, path: &str) -> Option<String> {
+    if path.is_empty() || !within(set, path) {
         return None;
     }
     Some(join(
-        parent(folder),
-        set[folder.len()..].trim_start_matches('/'),
+        parent(path),
+        set[path.len()..].trim_start_matches('/'),
     ))
 }
 
-/// Every folder that a set names: each set and each folder it is in,
+/// Every set that the sets name: each one and each set it is in,
 /// the top level left out.
-pub fn folders_of<'a>(sets: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
+pub fn sets_of<'a>(sets: impl IntoIterator<Item = &'a str>) -> BTreeSet<String> {
     let mut out = BTreeSet::new();
     for set in sets {
         let mut at = set;
@@ -110,14 +108,14 @@ pub fn folders_of<'a>(sets: impl IntoIterator<Item = &'a str>) -> BTreeSet<Strin
     out
 }
 
-/// The folders to keep in [`KEPT_FILE`] so that `all` lasts, when the
+/// The sets to keep in [`KEPT_FILE`] so that `all` lasts, when the
 /// sets of the collections are `used`: those `used` names no part of,
 /// less any that one kept under it names already. In order.
 pub fn kept_for<'a>(
     all: &BTreeSet<String>,
     used: impl IntoIterator<Item = &'a str>,
 ) -> Vec<String> {
-    let implied = folders_of(used);
+    let implied = sets_of(used);
     let empty: Vec<&String> = all.iter().filter(|f| !implied.contains(*f)).collect();
     empty
         .iter()
@@ -126,7 +124,7 @@ pub fn kept_for<'a>(
         .collect()
 }
 
-/// The folders named in the folder's [`KEPT_FILE`], cleaned and each
+/// The sets named in the folder's [`KEPT_FILE`], cleaned and each
 /// once; none when there is no file or it will not read.
 pub fn read_kept(dir: &Path) -> Vec<String> {
     use std::io::Read;
@@ -191,7 +189,7 @@ mod tests {
     }
 
     #[test]
-    fn within_is_the_folder_or_under_it_and_not_a_name_that_starts_alike() {
+    fn within_is_the_set_or_under_it_and_not_a_name_that_starts_alike() {
         assert!(within("A", "A"));
         assert!(within("A/B/C", "A"));
         assert!(within("A/B", ""));
@@ -201,7 +199,7 @@ mod tests {
     }
 
     #[test]
-    fn renaming_a_folder_rewrites_it_and_every_folder_under_it() {
+    fn renaming_a_set_rewrites_it_and_every_set_under_it() {
         assert_eq!(renamed("A", "A", "Z").as_deref(), Some("Z"));
         assert_eq!(renamed("A/B/C", "A", "Z/Y").as_deref(), Some("Z/Y/B/C"));
         assert_eq!(renamed("A/B", "A/B", "A/X").as_deref(), Some("A/X"));
@@ -212,7 +210,7 @@ mod tests {
     }
 
     #[test]
-    fn deleting_a_folder_lifts_what_it_held_one_level() {
+    fn deleting_a_set_lifts_what_it_held_one_level() {
         assert_eq!(lifted("A/B", "A/B").as_deref(), Some("A"));
         assert_eq!(lifted("A/B/C/D", "A/B").as_deref(), Some("A/C/D"));
         assert_eq!(lifted("A", "A").as_deref(), Some(""));
@@ -221,15 +219,15 @@ mod tests {
     }
 
     #[test]
-    fn the_folders_of_sets_take_in_every_folder_they_are_in() {
+    fn the_sets_of_sets_take_in_every_set_they_are_in() {
         assert_eq!(
-            folders_of(["A/B/C", "A/D", "", "E"]),
+            sets_of(["A/B/C", "A/D", "", "E"]),
             set(&["A", "A/B", "A/B/C", "A/D", "E"])
         );
     }
 
     #[test]
-    fn only_empty_folders_no_other_kept_one_names_are_kept() {
+    fn only_empty_sets_no_other_kept_one_names_are_kept() {
         let all = set(&["A", "A/B", "A/B/C", "D", "E", "E/F"]);
         // A/B/C holds a collection, so A and A/B need nothing; E/F is
         // empty and says E too; D is empty on its own.

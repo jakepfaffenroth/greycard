@@ -29,11 +29,11 @@
 //! menu of hundreds was no use to read, and taller than the device's
 //! texture limit it ended the editor (`MenuFit` in the window's theme).
 //!
-//! The pane draws them as a tree of folders (`collections::folders`):
-//! a folder is a set path, opens and shuts by its triangle, and which
+//! The pane draws them as a tree of sets (`collections::sets`):
+//! a set is a slash path, opens and shuts by its triangle, and which
 //! are open is kept in the settings. Its menu makes a collection or a
-//! folder in it, renames it, and deletes it, its contents moving up a
-//! level; a collection dragged onto a folder takes it as its set.
+//! set in it, renames it, and deletes it, its contents moving up a
+//! level; a collection dragged onto a set takes it as its set.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -64,11 +64,11 @@ pub(crate) const MENU_NAMED: usize = greycard_library::collections::RECENT;
 pub(crate) struct Held {
     /// The sidebar's rows, replaced only when they change.
     pub(crate) rows: Rc<VecModel<CollectionChip>>,
-    /// The pane's tree of them, the same way: the folders, and the
+    /// The pane's tree of them, the same way: the sets, and the
     /// collections in those open.
     pub(crate) lines: Rc<VecModel<CollectionLine>>,
-    /// The folders open in the tree, by path: the settings'
-    /// `collection_folders_open`.
+    /// The sets open in the tree, by path: the settings'
+    /// `collection_sets_open`.
     pub(crate) open: BTreeSet<String>,
     /// The few the frame menu names, replaced only when they change: a
     /// model made afresh rebuilds the menu's items under a menu that is
@@ -99,13 +99,13 @@ pub(crate) enum Asked {
     Rename(String),
     /// Whether to delete one, by its id.
     Delete(String),
-    /// A path for a new folder, typed from the top level.
-    NewFolder,
-    /// A new path for the folder at this one.
-    RenameFolder(String),
-    /// Whether to delete the folder at this path, which holds
+    /// A path for a new set, typed from the top level.
+    NewSet,
+    /// A new path for the set at this one.
+    RenameSet(String),
+    /// Whether to delete the set at this path, which holds
     /// collections: they move up a level.
-    DeleteFolder(String),
+    DeleteSet(String),
     /// A name for version `id` of the file at `path`: the sheet lent to
     /// the versions (`panel::versions`), which have no sets.
     Version { path: PathBuf, id: String },
@@ -324,7 +324,7 @@ fn lines_of(
         let mut chip = chip.clone();
         chip.set = clean(&chip.set).into();
         CollectionLine {
-            folder: false,
+            is_set: false,
             path: Default::default(),
             depth: depth as i32,
             expanded: false,
@@ -336,13 +336,13 @@ fn lines_of(
         .tree(open)
         .into_iter()
         .filter_map(|node| match node {
-            Node::Folder {
+            Node::Set {
                 path,
                 depth,
                 open,
                 filled,
             } => Some(CollectionLine {
-                folder: true,
+                is_set: true,
                 depth: depth as i32,
                 expanded: open,
                 children: filled,
@@ -358,7 +358,7 @@ fn lines_of(
         .collect()
 }
 
-/// The folder `path` and every folder it is in opened, and kept so.
+/// The set `path` and every set it is in opened, and kept so.
 fn open_to(st: &mut State, path: &str) {
     use greycard_library::collection_sets::parent;
     let mut at = path;
@@ -372,14 +372,14 @@ fn open_to(st: &mut State, path: &str) {
     }
 }
 
-/// The open folders written to the settings.
+/// The open sets written to the settings.
 fn keep_open(st: &State) {
     let open: Vec<String> = st.views.collections_held.open.iter().cloned().collect();
-    crate::panel::prefs::keep(st, |s| s.collection_folders_open = open);
+    crate::panel::prefs::keep(st, |s| s.collection_sets_open = open);
 }
 
-/// A folder's triangle or row: it opened or shut.
-fn folder_toggled(st: &mut State, app: &App, path: &str) {
+/// A set's triangle or row: it opened or shut.
+fn set_toggled(st: &mut State, app: &App, path: &str) {
     let open = &mut st.views.collections_held.open;
     if !open.remove(path) {
         open.insert(path.to_string());
@@ -388,49 +388,49 @@ fn folder_toggled(st: &mut State, app: &App, path: &str) {
     show(st, app);
 }
 
-/// Delete folder... on `path`: an empty one goes at once; one holding
+/// Delete set... on `path`: an empty one goes at once; one holding
 /// collections asks first.
-fn folder_delete(st: &mut State, app: &App, path: &str) {
+fn set_delete(st: &mut State, app: &App, path: &str) {
     if st.views.collections.holds_any(path) {
-        ask(st, app, Asked::DeleteFolder(path.to_string()));
+        ask(st, app, Asked::DeleteSet(path.to_string()));
     } else {
-        folder_deleted(st, app, path);
+        set_deleted(st, app, path);
     }
 }
 
-/// The folder `path` deleted, what it held moved up a level, and the
+/// The set `path` deleted, what it held moved up a level, and the
 /// open ones moved with it.
-fn folder_deleted(st: &mut State, app: &App, path: &str) {
-    let Some(moved) = st.views.collections.delete_folder(path) else {
+fn set_deleted(st: &mut State, app: &App, path: &str) {
+    let Some(moved) = st.views.collections.delete_set(path) else {
         return;
     };
-    tracing::info!("collection folder {path} deleted, {moved} collections moved up a level");
+    tracing::info!("collection set {path} deleted, {moved} collections moved up a level");
     let held = &mut st.views.collections_held;
-    held.open = crate::collections::folders::deleted_open(&held.open, path);
+    held.open = crate::collections::sets::deleted_open(&held.open, path);
     keep_open(st);
     let said = match moved {
-        0 => tr!("deleted the folder {name}", name = path),
+        0 => tr!("deleted the set {name}", name = path),
         n => tr!(
-            "deleted the folder {name}; {n} collection moved up a level"
-                | "deleted the folder {name}; {n} collections moved up a level" % n,
+            "deleted the set {name}; {n} collection moved up a level"
+                | "deleted the set {name}; {n} collections moved up a level" % n,
             name = path
         ),
     };
     crate::panel::plate::say_done(st, app, said);
 }
 
-/// A collection dragged onto the folder `folder`, `""` the top level.
-fn moved_to(st: &mut State, app: &App, id: &str, folder: &str) {
+/// A collection dragged onto the set `set`, `""` the top level.
+fn moved_to(st: &mut State, app: &App, id: &str, set: &str) {
     let name = name_of(st, id);
-    if !st.views.collections.move_to(id, folder) {
+    if !st.views.collections.move_to(id, set) {
         return;
     }
-    tracing::info!("collection {name} moved to the folder {folder:?}");
-    open_to(st, folder);
-    let said = if folder.is_empty() {
+    tracing::info!("collection {name} moved to the set {set:?}");
+    open_to(st, set);
+    let said = if set.is_empty() {
         tr!("moved {name} to the top level", name = name)
     } else {
-        tr!("moved {name} to {folder}", name = name, folder = folder)
+        tr!("moved {name} to {set}", name = name, set = set)
     };
     crate::panel::plate::say_done(st, app, said);
 }
@@ -968,26 +968,26 @@ fn ask(st: &mut State, app: &App, asked: Asked) {
             tr!("Delete"),
             String::new(),
         ),
-        Asked::NewFolder => (
-            tr!("New folder"),
-            tr!("Use slashes to nest folders (e.g., Clients/2026)."),
+        Asked::NewSet => (
+            tr!("New set"),
+            tr!("Use slashes to nest sets (e.g., Clients/2026)."),
             true,
             tr!("Create"),
             String::new(),
         ),
-        Asked::RenameFolder(path) => (
-            tr!("Rename folder"),
-            // The collection sheet, renaming a folder of collections
-            tr!("Everything in it moves with it. Use slashes to nest folders."),
+        Asked::RenameSet(path) => (
+            tr!("Rename set"),
+            // The collection sheet, renaming a set of collections
+            tr!("Everything in it moves with it. Use slashes to nest sets."),
             true,
             tr!("Rename"),
             path.clone(),
         ),
-        Asked::DeleteFolder(path) => (
+        Asked::DeleteSet(path) => (
             tr!("Delete {}?", path),
             match st.views.collections.held_in(path) {
-                // The collection sheet: a folder holding only folders deleted
-                0 => tr!("Its folders move up a level."),
+                // The collection sheet: a set holding only sets deleted
+                0 => tr!("Its sets move up a level."),
                 n => tr!(
                     "Its {n} collection moves up a level. No collection is deleted."
                         | "Its {n} collections move up a level. No collection is deleted." % n
@@ -1029,18 +1029,6 @@ fn ask(st: &mut State, app: &App, asked: Asked) {
         // Asked by `panel::versions`, which fills the sheet itself.
         Asked::Version { .. } => return,
     };
-    // A folder's sheet asks a path; every other one a collection's
-    // name, as the sheet's own placeholder says.
-    let folder = matches!(asked, Asked::NewFolder | Asked::RenameFolder(_));
-    app.set_collection_sheet_placeholder(
-        if folder {
-            // The collection sheet's field, naming a folder of collections
-            tr!("Name, or Folder/Name")
-        } else {
-            tr!("Name, or Set/Name")
-        }
-        .into(),
-    );
     app.set_collection_sheet_title(title.into());
     app.set_collection_sheet_note(note.into());
     app.set_collection_sheet_asks_name(asks);
@@ -1103,61 +1091,61 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
         crate::panel::filter_presets::deleted(&mut st, app, &id);
         return;
     }
-    if let Asked::NewFolder = asked {
+    if let Asked::NewSet = asked {
         if !named {
-            st.views.collections_held.asked = Some(Asked::NewFolder);
+            st.views.collections_held.asked = Some(Asked::NewSet);
             return;
         }
-        match st.views.collections.new_folder(&typed) {
+        match st.views.collections.new_set(&typed) {
             Some(path) => {
                 app.set_collection_sheet_open(false);
-                tracing::info!("collection folder {path} made");
+                tracing::info!("collection set {path} made");
                 open_to(&mut st, greycard_library::collection_sets::parent(&path));
-                let said = tr!("made the folder {name}", name = path);
+                let said = tr!("made the set {name}", name = path);
                 crate::panel::plate::say_done(&mut st, app, said);
                 show(&st, app);
             }
             None => {
                 let path = greycard_library::collection_sets::clean(&typed);
                 app.set_collection_sheet_error(
-                    // The collection sheet: the folder typed is there already
-                    tr!("There is a folder called \"{name}\" already.", name = path).into(),
+                    // The collection sheet: the set typed is there already
+                    tr!("There is a set called \"{name}\" already.", name = path).into(),
                 );
-                st.views.collections_held.asked = Some(Asked::NewFolder);
+                st.views.collections_held.asked = Some(Asked::NewSet);
             }
         }
         return;
     }
-    if let Asked::RenameFolder(from) = asked {
+    if let Asked::RenameSet(from) = asked {
         if !named {
-            st.views.collections_held.asked = Some(Asked::RenameFolder(from));
+            st.views.collections_held.asked = Some(Asked::RenameSet(from));
             return;
         }
         let to = greycard_library::collection_sets::clean(&typed);
         if greycard_library::collection_sets::within(&to, &from) && to != from {
             app.set_collection_sheet_error(
-                // The collection sheet: a folder renamed to a path inside itself
-                tr!("A folder cannot go inside itself.").into(),
+                // The collection sheet: a set renamed to a path inside itself
+                tr!("A set cannot go inside itself.").into(),
             );
-            st.views.collections_held.asked = Some(Asked::RenameFolder(from));
+            st.views.collections_held.asked = Some(Asked::RenameSet(from));
             return;
         }
         app.set_collection_sheet_open(false);
-        if let Some(moved) = st.views.collections.rename_folder(&from, &to) {
-            tracing::info!("collection folder {from} renamed to {to}, {moved} collections in it");
+        if let Some(moved) = st.views.collections.rename_set(&from, &to) {
+            tracing::info!("collection set {from} renamed to {to}, {moved} collections in it");
             let held = &mut st.views.collections_held;
-            held.open = crate::collections::folders::renamed_open(&held.open, &from, &to);
+            held.open = crate::collections::sets::renamed_open(&held.open, &from, &to);
             open_to(&mut st, greycard_library::collection_sets::parent(&to));
             keep_open(&st);
-            let said = tr!("renamed the folder to {name}", name = to);
+            let said = tr!("renamed the set to {name}", name = to);
             crate::panel::plate::say_done(&mut st, app, said);
             members_changed(&mut st, app);
         }
         return;
     }
-    if let Asked::DeleteFolder(path) = asked {
+    if let Asked::DeleteSet(path) = asked {
         app.set_collection_sheet_open(false);
-        folder_deleted(&mut st, app, &path);
+        set_deleted(&mut st, app, &path);
         members_changed(&mut st, app);
         return;
     }
@@ -1177,7 +1165,7 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
             }
             let added = c.add(&add).added;
             let (id, name) = (c.id.clone(), full_name(&c.set, &c.name));
-            // Its folder opened, so the new one is in sight.
+            // Its set opened, so the new one is in sight.
             open_to(&mut st, &c.set);
             st.views.collections.list.push(c);
             st.views.collections.sort();
@@ -1217,7 +1205,7 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
             );
         }
         Asked::Rename(id) => {
-            let before = st.views.collections.folders();
+            let before = st.views.collections.sets();
             let (set, name) = crate::collections::split_name(&typed);
             open_to(&mut st, &set);
             if let Some(c) = st.views.collections.collection_mut(&id) {
@@ -1235,14 +1223,14 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
         Asked::Version { .. } => {}
         // Answered above, before the name's sets are read.
         Asked::FilterName { .. } | Asked::FilterDelete(_) => {}
-        Asked::NewFolder | Asked::RenameFolder(_) | Asked::DeleteFolder(_) => {}
+        Asked::NewSet | Asked::RenameSet(_) | Asked::DeleteSet(_) => {}
         Asked::QueueOut { out } => {
             crate::panel::queue_view::take_out(&mut st, app, &out);
             relist_queue = true;
         }
         Asked::Delete(id) => {
             let name = name_of(&st, &id);
-            let before = st.views.collections.folders();
+            let before = st.views.collections.sets();
             if st.views.collections.delete(&id) {
                 st.views.collections.keep_after(before);
                 tracing::info!("collection {name} deleted");
@@ -1387,62 +1375,62 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     ));
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
-        app.on_collection_folder_toggled(move |path| {
+        app.on_collection_set_toggled(move |path| {
             if let Some(app) = app_weak.upgrade() {
-                folder_toggled(&mut state.borrow_mut(), &app, &path);
+                set_toggled(&mut state.borrow_mut(), &app, &path);
             }
         });
     }
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
-        app.on_collection_folder_new_collection(move |path| {
+        app.on_collection_set_new_collection(move |path| {
             if let Some(app) = app_weak.upgrade() {
                 ask(
                     &mut state.borrow_mut(),
                     &app,
                     Asked::New { add: Vec::new() },
                 );
-                app.set_collection_sheet_name(crate::collections::folders::typed_in(&path).into());
+                app.set_collection_sheet_name(crate::collections::sets::typed_in(&path).into());
             }
         });
     }
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
-        app.on_collection_folder_new(move |path| {
+        app.on_collection_set_new(move |path| {
             if let Some(app) = app_weak.upgrade() {
-                ask(&mut state.borrow_mut(), &app, Asked::NewFolder);
-                app.set_collection_sheet_name(crate::collections::folders::typed_in(&path).into());
+                ask(&mut state.borrow_mut(), &app, Asked::NewSet);
+                app.set_collection_sheet_name(crate::collections::sets::typed_in(&path).into());
             }
         });
     }
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
-        app.on_collection_folder_rename(move |path| {
+        app.on_collection_set_rename(move |path| {
             if let Some(app) = app_weak.upgrade() {
                 ask(
                     &mut state.borrow_mut(),
                     &app,
-                    Asked::RenameFolder(path.to_string()),
+                    Asked::RenameSet(path.to_string()),
                 );
             }
         });
     }
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
-        app.on_collection_folder_delete(move |path| {
+        app.on_collection_set_delete(move |path| {
             if let Some(app) = app_weak.upgrade() {
                 let mut st = state.borrow_mut();
-                folder_delete(&mut st, &app, &path);
+                set_delete(&mut st, &app, &path);
                 show(&st, &app);
             }
         });
     }
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
-        app.on_collection_moved_to(move |id, folder| {
+        app.on_collection_moved_to(move |id, set| {
             if let Some(app) = app_weak.upgrade() {
                 let mut st = state.borrow_mut();
-                moved_to(&mut st, &app, &id, &folder);
+                moved_to(&mut st, &app, &id, &set);
                 show(&st, &app);
             }
         });

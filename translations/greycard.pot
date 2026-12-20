@@ -953,26 +953,26 @@ msgstr ""
 
 #. Spoken by a screen reader: the kind of a row in the collections list
 #: crates/greycard-slint/ui/panel/collections.slint
-msgid "collection folder"
+msgid "collection set"
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/collections.slint
-msgid "New folder..."
+msgid "New set..."
 msgstr ""
 
-#. A collection folder's menu: a new collection made inside it
+#. A collection set's menu: a new collection made inside it
 #: crates/greycard-slint/ui/panel/collections.slint
 msgid "New collection here..."
 msgstr ""
 
-#. A collection folder's menu
+#. A collection set's menu
 #: crates/greycard-slint/ui/panel/collections.slint
-msgid "Rename folder..."
+msgid "Rename set..."
 msgstr ""
 
-#. A collection folder's menu: its contents move up a level
+#. A collection set's menu: its contents move up a level
 #: crates/greycard-slint/ui/panel/collections.slint
-msgid "Delete folder..."
+msgid "Delete set..."
 msgstr ""
 
 #: crates/greycard-slint/ui/panel/collections.slint
@@ -7092,12 +7092,12 @@ msgid "deleted {name}; no frame was touched"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "deleted the folder {name}"
+msgid "deleted the set {name}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "deleted the folder {name}; {n} collection moved up a level"
-msgid_plural "deleted the folder {name}; {n} collections moved up a level"
+msgid "deleted the set {name}; {n} collection moved up a level"
+msgid_plural "deleted the set {name}; {n} collections moved up a level"
 msgstr[0] ""
 msgstr[1] ""
 
@@ -7106,24 +7106,24 @@ msgid "moved {name} to the top level"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "moved {name} to {folder}"
+msgid "moved {name} to {set}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "New folder"
+msgid "New set"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "Use slashes to nest folders (e.g., Clients/2026)."
+msgid "Use slashes to nest sets (e.g., Clients/2026)."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "Rename folder"
+msgid "Rename set"
 msgstr ""
 
-#. The collection sheet, renaming a folder of collections
+#. The collection sheet, renaming a set of collections
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "Everything in it moves with it. Use slashes to nest folders."
+msgid "Everything in it moves with it. Use slashes to nest sets."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs
@@ -7132,32 +7132,27 @@ msgid_plural "Its {n} collections move up a level. No collection is deleted."
 msgstr[0] ""
 msgstr[1] ""
 
-#. The collection sheet: a folder holding only folders deleted
+#. The collection sheet: a set holding only sets deleted
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "Its folders move up a level."
+msgid "Its sets move up a level."
 msgstr ""
 
-#. The collection sheet: a folder renamed to a path inside itself
+#. The collection sheet: a set renamed to a path inside itself
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "A folder cannot go inside itself."
-msgstr ""
-
-#. The collection sheet's field, naming a folder of collections
-#: crates/greycard-ui/src/panel/collections.rs
-msgid "Name, or Folder/Name"
+msgid "A set cannot go inside itself."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "made the folder {name}"
+msgid "made the set {name}"
 msgstr ""
 
-#. The collection sheet: the folder typed is there already
+#. The collection sheet: the set typed is there already
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "There is a folder called \"{name}\" already."
+msgid "There is a set called \"{name}\" already."
 msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs
-msgid "renamed the folder to {name}"
+msgid "renamed the set to {name}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs

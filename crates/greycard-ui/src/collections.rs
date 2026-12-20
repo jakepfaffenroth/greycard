@@ -86,9 +86,9 @@ pub struct Store {
     /// The collections added to last, by id, the latest first: the
     /// folder's `recent.txt` (`greycard_library::collections::RECENT_FILE`).
     pub recent: Vec<String>,
-    /// The folders of the pane that hold nothing, as the folder's
+    /// The sets of the pane that hold nothing, as the folder's
     /// `sets.txt` names them (`greycard_library::collection_sets`):
-    /// what keeps an empty folder there. One that holds a collection
+    /// what keeps an empty set there. One that holds a collection
     /// is there by its set, and has no entry.
     pub kept: Vec<String>,
     /// The index's rows whose hash is a member of any collection, each
@@ -913,8 +913,8 @@ pub fn resolve(
     Ok(shown)
 }
 
-pub mod folders;
-pub use folders::Node;
+pub mod sets;
+pub use sets::Node;
 
 #[cfg(test)]
 mod tests;

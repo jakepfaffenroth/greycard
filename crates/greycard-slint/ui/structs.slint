@@ -497,19 +497,19 @@ export struct CollectionChip {
     order: string,
 }
 
-/// A row of the collections pane's tree: a folder, by its path, or a
-/// collection in its folder, `depth` folders in from the top level.
+/// A row of the collections pane's tree: a set, by its path, or a
+/// collection in its set, `depth` sets in from the top level.
 export struct CollectionLine {
-    /// A folder's row, not a collection's.
-    folder: bool,
-    /// A folder's path, slashed (`Clients/2026`); its own name is
+    /// A set's row, not a collection's.
+    is-set: bool,
+    /// A set's path, slashed (`Clients/2026`); its own name is
     /// `chip.name`.
     path: string,
     depth: int,
-    /// A folder open, and whether it holds anything to open.
+    /// A set open, and whether it holds anything to open.
     expanded: bool,
     children: bool,
-    /// The collection; for a folder, only its name.
+    /// The collection; for a set, only its name.
     chip: CollectionChip,
 }
 
