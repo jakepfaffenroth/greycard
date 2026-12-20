@@ -482,6 +482,71 @@ fn a_drag_in_the_grid_reorders_the_collection() {
     teardown(s);
 }
 
+/// A frame dragged from the grid onto a collection's row goes into
+/// it; the selection goes when the frame is in it; a set's row or a
+/// smart one's takes nothing; and the files stay where they are.
+#[test]
+fn frames_dragged_onto_a_collection_go_into_it() {
+    let s = setup("drop-into");
+    let (app, state, worker) = (&s.app, &s.state, &s.worker);
+    let picks = made_empty(&s, "Trips/Picks");
+    show(&state.borrow(), app);
+    app.invoke_collection_set_toggled("Trips".into());
+    // A cell, by its name above the picture: a point on its picture.
+    let at = |name: &str| {
+        let e = crate::testing::cell_names(app, name)
+            .into_iter()
+            .min_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
+            .unwrap_or_else(|| panic!("no cell {name}"));
+        let (p, size) = (e.absolute_position(), e.size());
+        (p.x + size.width / 2.0, p.y + size.height + 30.0)
+    };
+    // y alone, dragged by the pointer onto Picks.
+    let y = row_of(&state.borrow(), &s.files[1]);
+    app.invoke_select(y);
+    let (yx, yy) = at("y.tif");
+    let (px, py) = middle_of(app, &picks);
+    crate::testing::drag(app, &[(yx, yy), (yx + 12.0, yy), (px, py)]);
+    land_sent(state, app, worker);
+    assert_eq!(hints(&s, &picks), ["shoot/y.tif"]);
+    assert_eq!(app.get_status(), "1 photo added to Trips/Picks");
+    assert!(s.files[1].exists());
+    // x and z chosen, the drag from z: both go.
+    let (x, z) = {
+        let st = state.borrow();
+        (
+            st.files.iter().position(|p| p == &s.files[0]).unwrap(),
+            st.files.iter().position(|p| p == &s.files[2]).unwrap(),
+        )
+    };
+    let z_row = row_of(&state.borrow(), &s.files[2]);
+    app.invoke_select(z_row);
+    state.borrow_mut().views.picked = vec![x, z];
+    app.invoke_frame_dropped_on_collection(z_row, picks.as_str().into());
+    land_sent(state, app, worker);
+    assert_eq!(
+        hints(&s, &picks),
+        ["shoot/y.tif", "shoot/x.tif", "shoot/z.tif"]
+    );
+    // A set's row is no place to drop: the pointer over it, nothing.
+    let (tx, ty) = {
+        let (p, size) =
+            crate::testing::by_key(app, "CollectionsSection::collection-row", "set:Trips");
+        (p.x + size.width / 2.0, p.y + size.height / 2.0)
+    };
+    state.borrow_mut().views.picked.clear();
+    app.invoke_select(y);
+    crate::testing::drag(app, &[(yx, yy), (yx + 12.0, yy), (tx, ty)]);
+    land_sent(state, app, worker);
+    assert_eq!(
+        hints(&s, &picks),
+        ["shoot/y.tif", "shoot/x.tif", "shoot/z.tif"]
+    );
+    // One gone since: said in the log, nothing added.
+    app.invoke_frame_dropped_on_collection(y, "gone".into());
+    teardown(s);
+}
+
 /// The lightbox over a collection lays its tiles out in the
 /// collection's own order, not the frames' time or name.
 #[test]

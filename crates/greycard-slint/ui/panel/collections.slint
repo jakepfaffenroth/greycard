@@ -22,7 +22,7 @@
 
 import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
-import { Section, ScrollPane, EmptyLink } from "../controls.slint";
+import { Section, ScrollPane, EmptyLink, FrameDrag } from "../controls.slint";
 import { CollectionLine } from "../structs.slint";
 
 component CollectionRow inherits Rectangle {
@@ -263,6 +263,22 @@ export component CollectionsSection inherits Section {
     property <string> drop-set;
     property <length> pitch: Theme.control-height - 6px + 1px;
 
+    /// The row under frames dragged from the grid or the strip, -1
+    /// when none: a collection's row, never a plain set's or a smart
+    /// one's, which take no frames by hand.
+    property <int> frame-drop: -1;
+    changed frame-drop => {
+        if (self.frame-drop >= 0 && self.frame-drop < root.lines.length) {
+            FrameDrag.target-collection = root.lines[self.frame-drop].chip.id;
+            FrameDrag.target-name = root.lines[self.frame-drop].chip.name;
+        } else {
+            FrameDrag.target-collection = "";
+            if (FrameDrag.target-row < 0 && FrameDrag.target-root == "") {
+                FrameDrag.target-name = "";
+            }
+        }
+    }
+
     title: @tr("COLLECTIONS");
     collapsed <=> root.collapsed-collections;
     shares: true;
@@ -378,7 +394,28 @@ export component CollectionsSection inherits Section {
             border-radius: Theme.radius-sm;
             border-width: root.dragging && root.drop-set == "" ? 1px : 0px;
             border-color: Theme.accent-text;
-            ScrollPane {
+            // Which row a dragged frame is over, as the folders' pane
+            // finds it.
+            property <int> live-drop: FrameDrag.active
+                && !root.collapsed-collections
+                && pane.width > 0px
+                && pane.visible-height > 0px
+                && FrameDrag.x >= pane.absolute-position.x
+                && FrameDrag.x < pane.absolute-position.x + pane.width
+                && FrameDrag.y >= pane.absolute-position.y
+                && FrameDrag.y < pane.absolute-position.y + pane.visible-height
+                ? self.row-at(FrameDrag.y - pane.absolute-position.y)
+                : -1;
+            changed live-drop => { root.frame-drop = self.live-drop; }
+            function row-at(local-y: length) -> int {
+                let y = local-y - pane.content-y - rows.padding-top;
+                if (y < 0px) { return -1; }
+                let k = Math.floor(y / root.pitch);
+                if (k < 0 || k >= root.lines.length) { return -1; }
+                if (root.lines[k].chip.id == "" || root.lines[k].chip.smart) { return -1; }
+                return k;
+            }
+            pane := ScrollPane {
                 rows := VerticalLayout {
                     spacing: 1px;
                     // Clear of the scroll bar's band, as the folders' rows are.
@@ -390,7 +427,8 @@ export component CollectionsSection inherits Section {
                         line: l;
                         flat: root.as-list;
                         ctrl-click-menu: root.ctrl-click-menu;
-                        target: root.dragging && l.is-set && l.path == root.drop-set;
+                        target: (root.dragging && l.is-set && l.path == root.drop-set)
+                            || i == root.frame-drop;
                         menu-shown => { return root.menu-shown(); }
                         clicked => {
                             if (l.is-set && l.chip.id == "") {

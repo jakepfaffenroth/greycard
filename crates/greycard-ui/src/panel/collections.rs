@@ -770,6 +770,41 @@ fn add_to(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, id: &str, frames: 
     }
 }
 
+/// The cells a drag from grid or strip row `row` carries: the
+/// selection when the row is in it, else that row's frame alone.
+fn dragged_cells(st: &State, row: i32) -> Vec<usize> {
+    let Some(&cell) = usize::try_from(row)
+        .ok()
+        .and_then(|r| st.views.shown.get(r))
+    else {
+        return Vec::new();
+    };
+    let chosen = chosen_frames(st);
+    if chosen.contains(&cell) {
+        chosen
+    } else {
+        vec![cell]
+    }
+}
+
+/// Frames dragged from grid or strip row `row` let go on collection
+/// `id`'s row: into it, as Add to collection puts them.
+fn dropped_on(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, row: i32, id: &str) {
+    let frames = {
+        let st = state.borrow();
+        if st.views.collections.collection(id).is_none() {
+            tracing::warn!("collection {id}: gone before the dragged frames went in");
+            return;
+        }
+        frames_of(&st, &dragged_cells(&st, row))
+    };
+    if frames.is_empty() {
+        tracing::warn!("frames dropped on collection {id} from row {row}: none there");
+        return;
+    }
+    add_to(state, app, worker, id, &frames);
+}
+
 /// A version just made, `id`, of cell `c`'s frame while a collection is
 /// the list: into the collection right after the frame it was made from,
 /// so its cell comes in beside it to be opened and named, as it would in
@@ -1636,6 +1671,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         app.on_collection_sheet_done(move || {
             if let Some(app) = app_weak.upgrade() {
                 sheet_done(&state, &app, &worker);
+            }
+        });
+    }
+    {
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
+        app.on_frame_dropped_on_collection(move |row, id| {
+            if let Some(app) = app_weak.upgrade() {
+                dropped_on(&state, &app, &worker, row, &id);
             }
         });
     }

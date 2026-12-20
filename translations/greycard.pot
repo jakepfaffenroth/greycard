@@ -745,6 +745,13 @@ msgstr ""
 msgid "No matching archives."
 msgstr ""
 
+#. Beside the pointer, frames dragged over a collection: let go, they go into it
+#: crates/greycard-slint/ui/app.slint
+msgid "Add {n} frame to {}"
+msgid_plural "Add {n} frames to {}"
+msgstr[0] ""
+msgstr[1] ""
+
 #. Readout menu: show only the luminance line, or all four again
 #: crates/greycard-slint/ui/app.slint
 msgid "Show L only"
