@@ -10,11 +10,15 @@
 // again, and deleting it, which deletes its file and touches no
 // frame. A right-click on a set offers a collection or a set
 // made in it, a new name for it, and deleting it, which moves what it
-// held up a level and deletes no collection. A collection dragged onto
-// a set goes into it; onto a row at the top level, or past the
-// list, out of every set. The header's button draws the same rows as
-// a flat list instead, each collection's set muted before its name and
-// no set rows; a drag onto a row there goes into that row's set.
+// held up a level and deletes no collection. A collection whose own
+// path is a set's (`Clients` beside the set `Clients`) is that set's
+// row: a click opens it, its triangle folds it, and a right-click gives
+// the collection's menu, which can make a collection inside it. A
+// collection dragged onto a set goes into it; onto a row at the top
+// level, or past the list, out of every set. The header's button draws
+// the same rows as a flat list instead, each collection's set muted
+// before its name and no set rows; a drag onto a row there goes into
+// that row's set.
 
 import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
@@ -40,6 +44,8 @@ component CollectionRow inherits Rectangle {
     callback drag-cancelled();
     /// Held past a few pixels: a drag, not a click.
     out property <bool> dragged: false;
+    /// A collection's row, a set's that is one included.
+    property <bool> held: root.line.chip.id != "";
     /// The drag just let go: the click that follows the release is
     /// none.
     property <bool> swallow: false;
@@ -57,11 +63,11 @@ component CollectionRow inherits Rectangle {
     // Spoken by a screen reader: the kind of a row in the collections list
     accessible-description: root.line.is-set ? @tr("collection set")
         : root.line.chip.smart ? @tr("smart collection") : @tr("collection");
-    accessible-value: root.line.chip.smart || (root.line.is-set && root.line.chip.count == 0) ? ""
+    accessible-value: root.line.chip.smart || (!root.held && root.line.chip.count == 0) ? ""
         : root.line.chip.count;
     accessible-expandable: root.line.is-set && root.line.children;
     accessible-expanded: root.line.is-set && root.line.expanded;
-    accessible-item-selectable: !root.line.is-set;
+    accessible-item-selectable: root.held;
     accessible-item-selected: root.line.chip.on;
     accessible-action-default => { root.clicked(); }
     animate background { duration: Theme.quick; }
@@ -174,15 +180,16 @@ component CollectionRow inherits Rectangle {
                 horizontal-stretch: 1;
                 overflow: elide;
             }
-            if !root.line.is-set && root.line.chip.on && root.line.chip.order != "": Text {
+            if root.held && root.line.chip.on && root.line.chip.order != "": Text {
                 text: root.line.chip.order;
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
                 vertical-alignment: center;
                 horizontal-stretch: 0;
             }
-            // A set's: the distinct frames of its collections, hidden at none.
-            if !root.line.chip.smart && (!root.line.is-set || root.line.chip.count > 0): Text {
+            // A collection's own; a plain set's, the distinct frames of its
+            // collections, hidden at none.
+            if !root.line.chip.smart && (root.held || root.line.chip.count > 0): Text {
                 text: root.line.chip.count;
                 color: Theme.text-muted;
                 font-size: Theme.font-xs;
@@ -229,7 +236,8 @@ export component CollectionsSection inherits Section {
     callback add();
     /// A set opened or shut, by its path.
     callback set-toggled(string);
-    /// A new collection asked for in a set, by its path.
+    /// A new collection asked for in a set, or in a collection, by
+    /// its path.
     callback set-new-collection(string);
     /// A new set asked for in a set, by its path ("" the top level).
     callback set-new(string);
@@ -246,6 +254,8 @@ export component CollectionsSection inherits Section {
     property <bool> menu-capture;
     property <int> menu-forgettable;
     property <string> menu-set;
+    /// The path of the collection whose menu is up.
+    property <string> menu-path;
 
     /// While a collection is dragged, the set it would go into let
     /// go now ("" the top level).
@@ -267,12 +277,13 @@ export component CollectionsSection inherits Section {
 
     function open-menu(l: CollectionLine, x: length, y: length) {
         root.focus-keys();
-        if (l.is-set) {
+        if (l.is-set && l.chip.id == "") {
             root.menu-set = l.path;
             set-menu.open(x - list.absolute-position.x, y - list.absolute-position.y);
             return;
         }
         root.menu-id = l.chip.id;
+        root.menu-path = l.path;
         root.menu-smart = l.chip.smart;
         root.menu-capture = l.chip.capture;
         root.menu-forgettable = l.chip.smart ? 0 : root.forgettable(l.chip.id);
@@ -296,6 +307,12 @@ export component CollectionsSection inherits Section {
         menu := PopMenu {
             width: 0px;
             height: 0px;
+            PopItem {
+                // A collection's menu: a new collection made inside it, as in a set
+                text: @tr("New collection inside...");
+                activated => { root.set-new-collection(root.menu-path); root.menu-done(); }
+            }
+            PopLine { }
             PopItem {
                 text: @tr("Rename...");
                 activated => { root.rename(root.menu-id); root.menu-done(); }
@@ -376,7 +393,7 @@ export component CollectionsSection inherits Section {
                         target: root.dragging && l.is-set && l.path == root.drop-set;
                         menu-shown => { return root.menu-shown(); }
                         clicked => {
-                            if (l.is-set) {
+                            if (l.is-set && l.chip.id == "") {
                                 root.set-toggled(l.path);
                             } else {
                                 root.picked(l.chip.id);

@@ -7,7 +7,7 @@
 use std::collections::{BTreeMap, BTreeSet, HashMap, HashSet};
 
 use greycard_library::collection_sets::{
-    clean, kept_for, leaf, lifted, parent, renamed, sets_of, within, write_kept,
+    clean, join, kept_for, leaf, lifted, parent, renamed, sets_of, within, write_kept,
 };
 
 use super::{Pair, Reference, Store};
@@ -16,17 +16,37 @@ use super::{Pair, Reference, Store};
 #[derive(Debug, Clone, PartialEq, Eq)]
 pub enum Node {
     /// A set by its path, at `depth` (0 the top level): whether it
-    /// is open, and whether it holds anything to open.
+    /// is open, whether it holds anything to open, and the collection
+    /// whose own path it is, if one is ([`Store::owner_of`]).
     Set {
         path: String,
         depth: usize,
         open: bool,
         filled: bool,
+        own: Option<Own>,
     },
     /// A collection filled by hand, by its place in `Store::list`.
     Collection { at: usize, depth: usize },
     /// A smart collection, by its place in `Store::smart`.
     Smart { at: usize, depth: usize },
+}
+
+/// A collection a set's row is: one whose set and name, joined, are
+/// the set's path, so it holds what is in the set as well as its own
+/// frames.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash)]
+pub enum Own {
+    /// By its place in `Store::list`.
+    Collection(usize),
+    /// By its place in `Store::smart`.
+    Smart(usize),
+}
+
+/// A collection's own path: its set and its name, cleaned; none for a
+/// blank name.
+fn own_path(set: &str, name: &str) -> Option<String> {
+    let path = clean(&join(&clean(set), name));
+    (!name.trim().is_empty()).then_some(path)
 }
 
 impl Store {
@@ -88,6 +108,79 @@ impl Store {
         held.into_iter()
             .map(|(p, frames)| (p.to_string(), frames.len()))
             .collect()
+    }
+
+    /// Each set's collection by its own path, the first in the store's
+    /// order taking it, the hand-filled ones first: the rest that share
+    /// a path list as any other.
+    fn owners(&self) -> HashMap<String, Own> {
+        let sets = self.sets();
+        let mut owners = HashMap::new();
+        let hand = self.list.iter().map(|c| (&c.set, &c.name));
+        let smart = self.smart.iter().map(|s| (&s.set, &s.name));
+        let own = (0..self.list.len())
+            .map(Own::Collection)
+            .chain((0..self.smart.len()).map(Own::Smart));
+        for ((set, name), own) in hand.chain(smart).zip(own) {
+            if let Some(path) = own_path(set, name).filter(|p| sets.contains(p)) {
+                owners.entry(path).or_insert(own);
+            }
+        }
+        owners
+    }
+
+    /// The collection or smart one, by id, that the set `path`'s row
+    /// is: the first whose own path it is.
+    pub fn owner_of(&self, path: &str) -> Option<&str> {
+        Some(match self.owners().get(path)? {
+            Own::Collection(at) => self.list[*at].id.as_str(),
+            Own::Smart(at) => self.smart[*at].id.as_str(),
+        })
+    }
+
+    /// Collection or smart collection `id`'s own path: its set and
+    /// its name.
+    pub fn path_of(&self, id: &str) -> Option<String> {
+        let (set, name) = if let Some(c) = self.list.iter().find(|c| c.id == id) {
+            (&c.set, &c.name)
+        } else {
+            let s = self.smart.iter().find(|s| s.id == id)?;
+            (&s.set, &s.name)
+        };
+        own_path(set, name)
+    }
+
+    /// Collection or smart collection `id` renamed to `typed`, a name
+    /// after its sets. One that is a set's row takes the set along,
+    /// everything in it renamed to its new path, unless that is inside
+    /// the set, where it goes alone. The set's old and new paths, when
+    /// it went along.
+    pub fn rename(&mut self, id: &str, typed: &str) -> Option<(String, String)> {
+        let before = self.sets();
+        let from = self.path_of(id)?;
+        let held = self.owner_of(&from) == Some(id);
+        let (set, name) = greycard_library::collections::split_name(typed);
+        if let Some(c) = self.list.iter_mut().find(|c| c.id == id) {
+            (c.set, c.name) = (set, name);
+        } else if let Some(s) = self.smart.iter_mut().find(|s| s.id == id) {
+            (s.set, s.name) = (set, name);
+        }
+        self.sort();
+        self.save(id);
+        let to = self.path_of(id)?;
+        let carried = (held && !within(&to, &from)).then_some((from, to));
+        let before = match &carried {
+            Some((from, to)) => {
+                self.rename_set(from, to);
+                before
+                    .into_iter()
+                    .map(|f| renamed(&f, from, to).unwrap_or(f))
+                    .collect()
+            }
+            None => before,
+        };
+        self.keep_after(before);
+        carried
     }
 
     /// The empty ones among `all` kept, so every set of it lasts;
@@ -220,7 +313,8 @@ impl Store {
 
     /// The pane's rows: at each level its sets by name, then its
     /// collections, then its smart ones, in the store's order; a set
-    /// open (`open`, by path) with its own rows under it.
+    /// open (`open`, by path) with its own rows under it. A collection
+    /// that is a set's row is drawn there alone.
     pub fn tree(&self, open: &BTreeSet<String>) -> Vec<Node> {
         let sets = self.sets();
         let mut children: BTreeMap<&str, Vec<&str>> = BTreeMap::new();
@@ -230,18 +324,26 @@ impl Store {
         for list in children.values_mut() {
             list.sort_by_key(|f| (leaf(f).to_lowercase(), leaf(f).to_string()));
         }
+        // A set's own collection is its row, and not listed again.
+        let owners = self.owners();
+        let owned: HashSet<Own> = owners.values().copied().collect();
         let mut hand: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, c) in self.list.iter().enumerate() {
-            hand.entry(clean(&c.set)).or_default().push(i);
+            if !owned.contains(&Own::Collection(i)) {
+                hand.entry(clean(&c.set)).or_default().push(i);
+            }
         }
         let mut smart: HashMap<String, Vec<usize>> = HashMap::new();
         for (i, s) in self.smart.iter().enumerate() {
-            smart.entry(clean(&s.set)).or_default().push(i);
+            if !owned.contains(&Own::Smart(i)) {
+                smart.entry(clean(&s.set)).or_default().push(i);
+            }
         }
         let walk = Walk {
             children: &children,
             hand: &hand,
             smart: &smart,
+            owners: &owners,
             open,
         };
         let mut out = Vec::new();
@@ -255,6 +357,7 @@ struct Walk<'a> {
     children: &'a BTreeMap<&'a str, Vec<&'a str>>,
     hand: &'a HashMap<String, Vec<usize>>,
     smart: &'a HashMap<String, Vec<usize>>,
+    owners: &'a HashMap<String, Own>,
     open: &'a BTreeSet<String>,
 }
 
@@ -270,6 +373,7 @@ impl Walk<'_> {
                 depth,
                 open,
                 filled,
+                own: self.owners.get(child).copied(),
             });
             if open {
                 self.level(child, depth + 1, out);

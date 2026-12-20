@@ -323,17 +323,27 @@ pub(crate) fn show(st: &State, app: &App) {
 }
 
 /// The tree's rows from the store's: `chips` is the flat list's, the
-/// hand-filled ones then the smart ones, as [`show`] makes it.
+/// hand-filled ones then the smart ones, as [`show`] makes it. A
+/// collection's row carries its own path, what a collection made
+/// inside it is typed under; a set's row that is a collection carries
+/// its chip, named as the set.
 fn lines_of(
     store: &crate::collections::Store,
     open: &BTreeSet<String>,
     chips: &[CollectionChip],
 ) -> Vec<CollectionLine> {
-    use greycard_library::collection_sets::leaf;
+    use crate::collections::sets::Own;
+    use greycard_library::collection_sets::{clean, leaf};
+    let chip_of = |own: Own| match own {
+        Own::Collection(at) => chips.get(at),
+        Own::Smart(at) => chips.get(store.list.len() + at),
+    };
     let nodes = store.tree(open);
-    // Each set row drawn with its total, in one pass over the store.
+    // Each plain set row drawn with its total, in one pass over the store.
     let totals = store.frames_in(nodes.iter().filter_map(|n| match n {
-        Node::Set { path, .. } => Some(path.as_str()),
+        Node::Set {
+            path, own: None, ..
+        } => Some(path.as_str()),
         _ => None,
     }));
     nodes
@@ -344,20 +354,30 @@ fn lines_of(
                 depth,
                 open,
                 filled,
-            } => Some(CollectionLine {
-                is_set: true,
-                depth: depth as i32,
-                expanded: open,
-                children: filled,
-                chip: CollectionChip {
-                    name: leaf(&path).into(),
-                    count: totals.get(&path).copied().unwrap_or(0) as i32,
-                    ..Default::default()
-                },
-                path: path.into(),
-            }),
-            Node::Collection { at, depth } => chips.get(at).map(|c| item(c, depth)),
-            Node::Smart { at, depth } => chips.get(store.list.len() + at).map(|c| item(c, depth)),
+                own,
+            } => {
+                // A collection's own row carries it, its own count with it;
+                // a plain set, only its name and its total.
+                let mut chip = match own.and_then(chip_of) {
+                    Some(c) => c.clone(),
+                    None => CollectionChip {
+                        count: totals.get(&path).copied().unwrap_or(0) as i32,
+                        ..Default::default()
+                    },
+                };
+                chip.name = leaf(&path).into();
+                chip.set = clean(&chip.set).into();
+                Some(CollectionLine {
+                    is_set: true,
+                    depth: depth as i32,
+                    expanded: open,
+                    children: filled,
+                    chip,
+                    path: path.into(),
+                })
+            }
+            Node::Collection { at, depth } => chip_of(Own::Collection(at)).map(|c| item(c, depth)),
+            Node::Smart { at, depth } => chip_of(Own::Smart(at)).map(|c| item(c, depth)),
         })
         .collect()
 }
@@ -368,13 +388,15 @@ fn list_of(chips: &[CollectionChip]) -> Vec<CollectionLine> {
     chips.iter().map(|c| item(c, 0)).collect()
 }
 
-/// A collection's row, `depth` sets in.
+/// A collection's row, `depth` sets in, with its own path: what a
+/// collection made inside it is typed under.
 fn item(chip: &CollectionChip, depth: usize) -> CollectionLine {
+    use greycard_library::collection_sets::{clean, join};
     let mut chip = chip.clone();
-    chip.set = greycard_library::collection_sets::clean(&chip.set).into();
+    chip.set = clean(&chip.set).into();
     CollectionLine {
         is_set: false,
-        path: Default::default(),
+        path: clean(&join(&chip.set, &chip.name)).into(),
         depth: depth as i32,
         expanded: false,
         children: false,
@@ -1242,17 +1264,16 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
             );
         }
         Asked::Rename(id) => {
-            let before = st.views.collections.sets();
-            let (set, name) = crate::collections::split_name(&typed);
+            let (set, _) = crate::collections::split_name(&typed);
             open_to(&mut st, &set);
-            if let Some(c) = st.views.collections.collection_mut(&id) {
-                (c.set, c.name) = (set, name);
-            } else if let Some(s) = st.views.collections.smart.iter_mut().find(|s| s.id == id) {
-                (s.set, s.name) = (set, name);
+            // One that is a set's row takes the set along, and its
+            // open state.
+            if let Some((from, to)) = st.views.collections.rename(&id, &typed) {
+                tracing::info!("collection set {from} renamed to {to} with its collection");
+                let held = &mut st.views.collections_held;
+                held.open = crate::collections::sets::renamed_open(&held.open, &from, &to);
+                keep_open(&st);
             }
-            st.views.collections.sort();
-            st.views.collections.save(&id);
-            st.views.collections.keep_after(before);
             let said = tr!("renamed {}", name_of(&st, &id));
             crate::panel::plate::say_done(&mut st, app, said);
         }

@@ -2691,3 +2691,71 @@ fn a_set_row_carries_the_frames_of_its_collections_each_once() {
     );
     teardown(s);
 }
+
+/// A collection named as a set (Clients beside the set Clients) is
+/// that set's row: a click opens it, its triangle folds it, its menu
+/// makes a collection inside it, a rename carries the set, and a
+/// delete leaves the set.
+#[test]
+fn a_collection_that_is_a_set_s_row_holds_collections() {
+    let s = setup("set-own");
+    let (app, state) = (&s.app, &s.state);
+    let clients = made_empty(&s, "Clients");
+    let acme = made_empty(&s, "Clients/Acme");
+    show(&state.borrow(), app);
+    assert_eq!(lines(app), ["-Clients"]);
+    let row = app.get_collection_lines().row_data(0).unwrap();
+    assert!(row.is_set);
+    assert_eq!(
+        (row.chip.id.as_str(), row.chip.name.as_str()),
+        (clients.as_str(), "Clients")
+    );
+    // A click opens the collection, not the set.
+    let (x, y) = set_middle(app, "Clients");
+    click(app, x, y);
+    land_sent(state, app, &s.worker);
+    assert_eq!(
+        state.borrow().views.view.collection(),
+        Some(clients.as_str())
+    );
+    assert_eq!(lines(app), ["-Clients"]);
+    // It does not drag.
+    crate::testing::drag(app, &[(x, y), (x, y + 10.0), (x, y + 60.0)]);
+    assert_eq!(set_on_disk(&s, &clients), "");
+    app.invoke_collection_set_toggled("Clients".into());
+    assert_eq!(lines(app), ["+Clients", "  Acme"]);
+    // New collection inside..., from a collection's menu: typed under
+    // its own path, and it becomes a set's row.
+    let path = app.get_collection_lines().row_data(1).unwrap().path;
+    assert_eq!(path, "Clients/Acme");
+    app.invoke_collection_set_new_collection(path);
+    assert_eq!(app.get_collection_sheet_name(), "Clients/Acme/");
+    app.set_collection_sheet_name("Clients/Acme/Prints".into());
+    app.invoke_collection_sheet_done();
+    let prints = made_id(&s, "Prints");
+    assert_eq!(set_on_disk(&s, &prints), "Clients/Acme");
+    assert_eq!(lines(app), ["+Clients", "  +Clients/Acme", "    Prints"]);
+    // Renamed, it takes its set along, open as it was.
+    app.invoke_collection_rename(clients.as_str().into());
+    assert_eq!(app.get_collection_sheet_name(), "Clients");
+    app.set_collection_sheet_name("Work".into());
+    app.invoke_collection_sheet_done();
+    assert_eq!(set_on_disk(&s, &acme), "Work");
+    assert_eq!(set_on_disk(&s, &prints), "Work/Acme");
+    assert_eq!(lines(app), ["+Work", "  +Work/Acme", "    Prints"]);
+    // Deleted, it goes alone: the set stays, a plain one.
+    app.invoke_collection_delete(clients.as_str().into());
+    app.invoke_collection_sheet_done();
+    assert!(
+        state
+            .borrow()
+            .views
+            .collections
+            .collection(&clients)
+            .is_none()
+    );
+    assert_eq!(lines(app), ["+Work", "  +Work/Acme", "    Prints"]);
+    let row = app.get_collection_lines().row_data(0).unwrap();
+    assert!(row.chip.id.is_empty());
+    teardown(s);
+}

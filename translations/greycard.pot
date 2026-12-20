@@ -989,6 +989,11 @@ msgstr ""
 msgid "Show as list"
 msgstr ""
 
+#. A collection's menu: a new collection made inside it, as in a set
+#: crates/greycard-slint/ui/panel/collections.slint
+msgid "New collection inside..."
+msgstr ""
+
 #. A collection's menu: show it in capture order rather than hand order
 #: crates/greycard-slint/ui/panel/collections.slint
 msgid "Capture order"

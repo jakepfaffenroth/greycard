@@ -42,8 +42,9 @@ fn open(paths: &[&str]) -> BTreeSet<String> {
 }
 
 /// The tree as words: a set `+path` (open) or `-path` (shut) or
-/// `.path` (nothing in it), a collection by its name, a smart one by
-/// `*name`, each indented by its depth.
+/// `.path` (nothing in it), after it ` =name` for the collection that
+/// is its row (`=*name` a smart one), a collection by its name, a
+/// smart one by `*name`, each indented by its depth.
 fn drawn(store: &Store, open: &BTreeSet<String>) -> Vec<String> {
     store
         .tree(open)
@@ -54,6 +55,7 @@ fn drawn(store: &Store, open: &BTreeSet<String>) -> Vec<String> {
                 depth,
                 open,
                 filled,
+                own,
             } => {
                 let mark = if !filled {
                     '.'
@@ -62,7 +64,12 @@ fn drawn(store: &Store, open: &BTreeSet<String>) -> Vec<String> {
                 } else {
                     '-'
                 };
-                format!("{}{mark}{path}", "  ".repeat(depth))
+                let own = match own {
+                    None => String::new(),
+                    Some(Own::Collection(at)) => format!(" ={}", store.list[at].name),
+                    Some(Own::Smart(at)) => format!(" =*{}", store.smart[at].name),
+                };
+                format!("{}{mark}{path}{own}", "  ".repeat(depth))
             }
             Node::Collection { at, depth } => {
                 format!("{}{}", "  ".repeat(depth), store.list[at].name)
@@ -339,4 +346,133 @@ fn a_set_totals_the_distinct_frames_of_its_collections_at_any_depth() {
     // Only the sets asked for.
     assert_eq!(totals.len(), 4);
     assert!(s.frames_in([]).is_empty());
+}
+
+#[test]
+fn a_collection_whose_path_is_a_set_is_that_set_s_row() {
+    let dir = scratch("own");
+    let s = store(
+        &dir,
+        &[
+            "Clients",
+            "Clients/Acme",
+            "Clients/Acme/Prints",
+            "|Clients/Acme",
+            "Clients/2026/Cover",
+            "|Work",
+            "Work/Jobs",
+            "Loose",
+        ],
+    );
+    // Clients and Acme are their sets' rows, listed nowhere else; the
+    // smart Acme shares the path and lists as any other. A smart one
+    // owns a row when no hand-filled one does.
+    assert_eq!(
+        drawn(&s, &open(&["Clients", "Clients/Acme"])),
+        [
+            "+Clients =Clients",
+            "  -Clients/2026",
+            "  +Clients/Acme =Acme",
+            "    Prints",
+            "  *Acme",
+            "-Work =*Work",
+            "Loose",
+        ]
+    );
+    let clients = s.list.iter().find(|c| c.name == "Clients").unwrap();
+    assert_eq!(s.owner_of("Clients"), Some(clients.id.as_str()));
+    assert_eq!(s.owner_of("Clients/2026"), None);
+    // A collection whose path is no set is no set's row.
+    assert_eq!(s.owner_of("Loose"), None);
+    assert_eq!(s.path_of(&clients.id).as_deref(), Some("Clients"));
+}
+
+#[test]
+fn renaming_a_collection_that_is_a_set_s_row_carries_the_set() {
+    let dir = scratch("own-rename");
+    let mut s = store(
+        &dir,
+        &[
+            "A/Clients",
+            "A/Clients/Acme",
+            "A/Clients/Acme/Deep",
+            "|A/Clients/Smart",
+        ],
+    );
+    s.new_set("A/Clients/Empty").unwrap();
+    let id = s
+        .list
+        .iter()
+        .find(|c| c.name == "Clients")
+        .unwrap()
+        .id
+        .clone();
+    assert_eq!(
+        s.rename(&id, "Work/Customers"),
+        Some(("A/Clients".into(), "Work/Customers".into()))
+    );
+    assert_eq!(set_of(&s, "Customers"), "Work");
+    assert_eq!(set_of(&s, "Acme"), "Work/Customers");
+    assert_eq!(set_of(&s, "Deep"), "Work/Customers/Acme");
+    assert_eq!(set_of(&s, "Smart"), "Work/Customers");
+    // The set it left is kept, empty; the old path gone.
+    assert!(s.sets().contains("A"));
+    assert!(!s.sets().contains("A/Clients"));
+    assert!(s.sets().contains("Work/Customers/Empty"));
+    assert_eq!(s.owner_of("Work/Customers"), Some(id.as_str()));
+    let again = Store::load(dir);
+    assert_eq!(set_of(&again, "Deep"), "Work/Customers/Acme");
+    // Renamed inside its own set, it goes alone.
+    let mut s = again;
+    assert_eq!(s.rename(&id, "Work/Customers/Old"), None);
+    assert_eq!(set_of(&s, "Old"), "Work/Customers");
+    assert_eq!(set_of(&s, "Acme"), "Work/Customers");
+    // So does one that is no set's row.
+    assert_eq!(s.rename(&id, "Old"), None);
+    assert_eq!(set_of(&s, "Old"), "");
+    assert_eq!(set_of(&s, "Acme"), "Work/Customers");
+    // A set's row a level down carries its own set alone.
+    let acme = s.list.iter().find(|c| c.name == "Acme").unwrap().id.clone();
+    assert_eq!(
+        s.rename(&acme, "Acme"),
+        Some(("Work/Customers/Acme".into(), "Acme".into()))
+    );
+    assert_eq!(set_of(&s, "Deep"), "Acme");
+    assert_eq!(set_of(&s, "Smart"), "Work/Customers");
+}
+
+#[test]
+fn deleting_a_collection_that_is_a_set_s_row_leaves_the_set() {
+    let dir = scratch("own-delete");
+    let mut s = store(&dir, &["Clients", "Clients/Acme"]);
+    s.new_set("Lone/Empty").unwrap();
+    let id = s
+        .list
+        .iter()
+        .find(|c| c.name == "Clients")
+        .unwrap()
+        .id
+        .clone();
+    let before = s.sets();
+    assert!(s.delete(&id));
+    s.keep_after(before);
+    assert_eq!(
+        drawn(&s, &open(&["Clients"])),
+        ["+Clients", "  Acme", "-Lone"]
+    );
+    assert_eq!(set_of(&s, "Acme"), "Clients");
+    // One that owned an empty set leaves it kept.
+    let lone = store(&dir, &["Lone"])
+        .list
+        .iter()
+        .find(|c| c.name == "Lone")
+        .unwrap()
+        .id
+        .clone();
+    let mut s = Store::load(dir);
+    assert_eq!(s.owner_of("Lone"), Some(lone.as_str()));
+    let before = s.sets();
+    assert!(s.delete(&lone));
+    s.keep_after(before);
+    assert!(s.sets().contains("Lone/Empty"));
 }
