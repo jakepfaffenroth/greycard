@@ -2484,6 +2484,49 @@ fn the_pane_draws_sets_that_open_and_shut_and_keep_their_state() {
     teardown(s);
 }
 
+/// The header's button, by what it says, pressed.
+fn header_button(app: &App, says: &str) {
+    let (at, size) = crate::testing::spoken_bounds(app, says);
+    click(app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+}
+
+#[test]
+fn the_header_button_draws_the_tree_as_a_list_and_back() {
+    let s = setup("set-list");
+    let (app, state) = (&s.app, &s.state);
+    made_empty(&s, "Clients/2026/Cover");
+    made_empty(&s, "Loose");
+    state
+        .borrow_mut()
+        .views
+        .collections
+        .new_set("Empty")
+        .unwrap();
+    show(&state.borrow(), app);
+    assert_eq!(lines(app), ["-Clients", "-Empty", "Loose"]);
+    // Every collection at the top, its set beside it; no sets.
+    header_button(app, "Show as list");
+    let flat = |app: &App| -> Vec<String> {
+        let rows = app.get_collection_lines();
+        (0..rows.row_count())
+            .map(|r| rows.row_data(r).unwrap())
+            .map(|l| {
+                assert!(!l.is_set);
+                assert_eq!(l.depth, 0);
+                format!("{} / {}", l.chip.set, l.chip.name)
+            })
+            .collect()
+    };
+    assert_eq!(flat(app), [" / Loose", "Clients/2026 / Cover"]);
+    assert!(state.borrow().views.collections_held.as_list);
+    assert!(app.get_collections_as_list());
+    // And back, the sets as open as they were.
+    header_button(app, "Show as tree");
+    assert_eq!(lines(app), ["-Clients", "-Empty", "Loose"]);
+    assert!(!state.borrow().views.collections_held.as_list);
+    teardown(s);
+}
+
 #[test]
 fn a_collection_dragged_onto_a_set_takes_it_as_its_set() {
     let s = setup("set-drag");

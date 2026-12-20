@@ -90,6 +90,19 @@ smart collections hold no frames of their own and add nothing. None
 shows no number. Only the set rows drawn are counted, in one pass over
 the collections each time the pane is shown.
 
+## Tree or list
+
+The pane's header button switches the tree for the old flat list and
+back, for a library whose sets are few or whose names are easier read
+whole. The list is every collection and smart collection at the top in
+the store's order, its set muted before its name as before, and no set
+rows. The choice is a window preference, `collections_as_list` in the
+settings, false for the tree; the open sets are kept either way, so the
+tree comes back as it was left. A drag in the list works as in the
+tree: onto a row moves into that row's set, past the end to the top
+level. The button shows the way it would switch to: a list icon and
+Show as list in the tree, a tree icon and Show as tree in the list.
+
 ## Not verified
 
 The drag is tested by pointer events in the test backend, not by hand

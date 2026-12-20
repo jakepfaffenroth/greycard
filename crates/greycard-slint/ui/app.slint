@@ -1436,6 +1436,10 @@ export component App inherits Window {
     /// menu makes a collection or a set in it, renames it or deletes
     /// it, and a collection dragged onto a set goes into it.
     in property <[CollectionLine]> collection-lines: [];
+    /// The pane drawn as a flat list rather than the tree, its header's
+    /// button switching the two (`panel::collections`).
+    in property <bool> collections-as-list;
+    callback collections-as-list-toggled();
     callback collection-set-toggled(string);
     callback collection-set-new-collection(string);
     callback collection-set-new(string);
@@ -8894,6 +8898,8 @@ export component App inherits Window {
                                 reorder-moved(x, y) => { left-stack.move(x, y); }
                                 reorder-ended(commit) => { return left-stack.end(commit); }
                                 lines: root.collection-lines;
+                                as-list: root.collections-as-list;
+                                as-list-toggled => { root.collections-as-list-toggled(); }
                                 ctrl-click-menu: root.ctrl-click-menu;
                                 collapsed-collections <=> root.collapsed-collections;
                                 set-toggled(path) => { root.collection-set-toggled(path); }

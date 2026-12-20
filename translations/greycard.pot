@@ -979,6 +979,16 @@ msgstr ""
 msgid "COLLECTIONS"
 msgstr ""
 
+#. The collections' header button: draw them as a tree of sets again
+#: crates/greycard-slint/ui/panel/collections.slint
+msgid "Show as tree"
+msgstr ""
+
+#. The collections' header button: draw them as one flat list, each with its set
+#: crates/greycard-slint/ui/panel/collections.slint
+msgid "Show as list"
+msgstr ""
+
 #. A collection's menu: show it in capture order rather than hand order
 #: crates/greycard-slint/ui/panel/collections.slint
 msgid "Capture order"

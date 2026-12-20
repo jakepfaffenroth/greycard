@@ -301,6 +301,10 @@ pub struct Settings {
     /// (`Clients/2026`); every other one is shut. Written as a set
     /// opens or shuts.
     pub collection_sets_open: Vec<String>,
+    /// The collections pane drawn as a flat list, each row with its
+    /// set before its name, rather than as a tree of sets. Written as
+    /// its header's button is pressed.
+    pub collections_as_list: bool,
     /// The folders opened, the most recent first and at most
     /// [`RECENT_FOLDERS`] of them, each by its canonical path and
     /// once: a folder opened again moves to the front. Written as a
@@ -1135,6 +1139,7 @@ impl Default for Settings {
             preset_favorites: Vec::new(),
             preset_folds: Vec::new(),
             collection_sets_open: Vec::new(),
+            collections_as_list: false,
             recent_folders: Vec::new(),
             recent_collections: Vec::new(),
             start_folder: String::new(),
@@ -1972,6 +1977,7 @@ mod tests {
             preset_favorites: vec!["warm.gcp".into(), "Film/portra.gcp".into()],
             preset_folds: vec!["group:Film".into()],
             collection_sets_open: vec!["Clients".into(), "Clients/2026".into()],
+            collections_as_list: true,
             export_last_folder: "/home/x/Pictures/out".into(),
             export_profiles: vec!["/home/x/profiles/paper.icc".into()],
             exported: true,
@@ -2114,6 +2120,8 @@ mod tests {
         assert!(read.preset_folds.is_empty());
         // And from before the collection sets, every set shut.
         assert!(read.collection_sets_open.is_empty());
+        // And from before the list, the tree.
+        assert!(!read.collections_as_list);
         // And from before the folder tree, a folder's own frames.
         assert!(!read.folder_tree_subfolders);
         // And from before every camera's profiles, this camera's.

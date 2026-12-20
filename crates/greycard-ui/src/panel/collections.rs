@@ -33,7 +33,9 @@
 //! a set is a slash path, opens and shuts by its triangle, and which
 //! are open is kept in the settings. Its menu makes a collection or a
 //! set in it, renames it, and deletes it, its contents moving up a
-//! level; a collection dragged onto a set takes it as its set.
+//! level; a collection dragged onto a set takes it as its set. The
+//! header's button draws them as a flat list instead, each row with
+//! its set before its name, as kept in the settings.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -70,6 +72,9 @@ pub(crate) struct Held {
     /// The sets open in the tree, by path: the settings'
     /// `collection_sets_open`.
     pub(crate) open: BTreeSet<String>,
+    /// Drawn as a flat list rather than the tree: the settings'
+    /// `collections_as_list`.
+    pub(crate) as_list: bool,
     /// The few the frame menu names, replaced only when they change: a
     /// model made afresh rebuilds the menu's items under a menu that is
     /// up.
@@ -298,7 +303,12 @@ pub(crate) fn show(st: &State, app: &App) {
     // In place, as the roots' rows (`roots::show`): rows made again
     // leave the list empty for a frame, and all under it jumps.
     let held = &st.views.collections_held;
-    let lines = lines_of(store, &held.open, &chips);
+    let lines = if held.as_list {
+        list_of(&chips)
+    } else {
+        lines_of(store, &held.open, &chips)
+    };
+    app.set_collections_as_list(held.as_list);
     crate::panel::startup::sync_rows(&held.lines, lines);
     crate::panel::startup::sync_rows(&held.rows, chips);
     let (places, more) = menu_places(&store.list, &store.recent);
@@ -319,19 +329,7 @@ fn lines_of(
     open: &BTreeSet<String>,
     chips: &[CollectionChip],
 ) -> Vec<CollectionLine> {
-    use greycard_library::collection_sets::{clean, leaf};
-    let item = |chip: &CollectionChip, depth: usize| {
-        let mut chip = chip.clone();
-        chip.set = clean(&chip.set).into();
-        CollectionLine {
-            is_set: false,
-            path: Default::default(),
-            depth: depth as i32,
-            expanded: false,
-            children: false,
-            chip,
-        }
-    };
+    use greycard_library::collection_sets::leaf;
     let nodes = store.tree(open);
     // Each set row drawn with its total, in one pass over the store.
     let totals = store.frames_in(nodes.iter().filter_map(|n| match n {
@@ -362,6 +360,39 @@ fn lines_of(
             Node::Smart { at, depth } => chips.get(store.list.len() + at).map(|c| item(c, depth)),
         })
         .collect()
+}
+
+/// The flat list's rows: every collection at the top, in the store's
+/// order, its set drawn before its name; no sets.
+fn list_of(chips: &[CollectionChip]) -> Vec<CollectionLine> {
+    chips.iter().map(|c| item(c, 0)).collect()
+}
+
+/// A collection's row, `depth` sets in.
+fn item(chip: &CollectionChip, depth: usize) -> CollectionLine {
+    let mut chip = chip.clone();
+    chip.set = greycard_library::collection_sets::clean(&chip.set).into();
+    CollectionLine {
+        is_set: false,
+        path: Default::default(),
+        depth: depth as i32,
+        expanded: false,
+        children: false,
+        chip,
+    }
+}
+
+/// The header's button: the tree drawn as a list, or back.
+fn as_list_toggled(st: &mut State, app: &App) {
+    let held = &mut st.views.collections_held;
+    held.as_list = !held.as_list;
+    let as_list = held.as_list;
+    tracing::info!(
+        "collections drawn as a {}",
+        if as_list { "list" } else { "tree" }
+    );
+    crate::panel::prefs::keep(st, |s| s.collections_as_list = as_list);
+    show(st, app);
 }
 
 /// The set `path` and every set it is in opened, and kept so.
@@ -1384,6 +1415,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         app.on_collection_set_toggled(move |path| {
             if let Some(app) = app_weak.upgrade() {
                 set_toggled(&mut state.borrow_mut(), &app, &path);
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_collections_as_list_toggled(move || {
+            if let Some(app) = app_weak.upgrade() {
+                as_list_toggled(&mut state.borrow_mut(), &app);
             }
         });
     }

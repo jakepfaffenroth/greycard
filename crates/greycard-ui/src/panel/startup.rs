@@ -1055,6 +1055,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             crate::panel::collections::carry_recent(&mut st, &remembered.recent_collections);
             st.views.collections_held.open =
                 remembered.collection_sets_open.iter().cloned().collect();
+            st.views.collections_held.as_list = remembered.collections_as_list;
             crate::panel::collections::show(&st, &app);
             // The stacks, in their folder among the collections.
             st.views.stacks = crate::stacks::Store::load(greycard_library::stacks::dir_in(
@@ -2868,6 +2869,7 @@ fn merged(
         preset_favorites,
         preset_folds,
         collection_sets_open,
+        collections_as_list,
         thumb_cache_mb,
         preview_cache_mb,
         network_poll_minutes,
@@ -2970,6 +2972,7 @@ fn merged(
     settings.preset_favorites = preset_favorites;
     settings.preset_folds = preset_folds;
     settings.collection_sets_open = collection_sets_open;
+    settings.collections_as_list = collections_as_list;
     settings.thumb_cache_mb = thumb_cache_mb;
     settings.preview_cache_mb = preview_cache_mb;
     settings.network_poll_minutes = network_poll_minutes;
@@ -3346,6 +3349,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         preset_folds: Vec::new(),
         // Written as a collection set opens or shuts.
         collection_sets_open: Vec::new(),
+        // Written as the collections' header button is pressed.
+        collections_as_list: false,
         // Written as each folder opens.
         recent_folders: Vec::new(),
         recent_collections: Vec::new(),
