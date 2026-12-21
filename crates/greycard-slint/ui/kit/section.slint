@@ -86,6 +86,11 @@ export component Section inherits VerticalLayout {
     // `action-enabled` is false.
     in property <bool> action-button: false;
     in property <bool> action-enabled: true;
+    in property <bool> favoritable;
+    in property <bool> favorite;
+    in property <bool> ctrl-click-favorite;
+    callback favorite-clicked();
+
     // A reset at the header's right, left of the switch or of its
     // room: a click puts the whole section back to what a new edit
     // has, as one step, and leaves the fold and the section's place as
@@ -325,7 +330,11 @@ export component Section inherits VerticalLayout {
             background: root.lit ? Theme.head-hover : Theme.head;
             animate background { duration: Theme.quick; }
         }
-        row := TouchArea {
+        row := TipArea {
+            words: !root.favoritable || self.pressed || favorite-menu.shown ? ""
+                : root.favorite ? @tr("Right-click to remove from Favorites")
+                : @tr("Right-click to add to Favorites");
+            accessible-description: self.words;
             // To a screen reader the fold: a button named by the
             // section's title, open or folded, whose press folds it as
             // a click does.
@@ -336,7 +345,27 @@ export component Section inherits VerticalLayout {
             accessible-action-default => { root.fold-clicked(); }
             accessible-action-expand => { if (root.collapsed) { root.fold-clicked(); } }
             mouse-cursor: root.reorder-dragging ? MouseCursor.grabbing : MouseCursor.pointer;
-            pointer-event(e) => { root.reorder-press(e, self.absolute-position.y + self.mouse-y); }
+            down(e) => {
+                let asks = e.button == PointerEventButton.right
+                    || (root.ctrl-click-favorite && e.button == PointerEventButton.left && e.modifiers.meta);
+                if (root.favoritable && asks && !root.reorder-armed && !root.reorder-dragging) {
+                    root.reorder-swallow = true;
+                    favorite-menu.open(self.mouse-x, self.mouse-y);
+                } else {
+                    root.reorder-press(e, self.absolute-position.y + self.mouse-y);
+                }
+            }
+            up(e) => { root.reorder-press(e, self.absolute-position.y + self.mouse-y); }
+            canceled => {
+                root.reorder-finish(false);
+                root.reorder-armed = false;
+            }
+            favorite-menu := PopMenu {
+                PopItem {
+                    text: root.favorite ? @tr("Remove from favorites") : @tr("Add to favorites");
+                    activated => { root.favorite-clicked(); }
+                }
+            }
             moved => { root.reorder-motion(self.absolute-position.x + self.mouse-x,
                 self.absolute-position.y + self.mouse-y); }
             clicked => { root.header-clicked(); }
@@ -378,6 +407,7 @@ export component Section inherits VerticalLayout {
                         font-weight: Theme.weight-semibold;
                         letter-spacing: 0.8px;
                         vertical-alignment: center;
+                        horizontal-stretch: 0;
                         // A long title is cut, not the panel widened;
                         // after an owner, the owner is cut instead.
                         overflow: elide;
@@ -415,6 +445,7 @@ export component Section inherits VerticalLayout {
                     // Cut first, so a long one (a version's name) never
                     // pushes the header's action off the panel.
                     if root.hint != "": Text {
+                        horizontal-stretch: 1;
                         text: root.hint;
                         color: Theme.text-muted;
                         font-size: Theme.font-xs;
