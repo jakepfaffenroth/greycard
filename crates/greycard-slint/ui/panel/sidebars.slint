@@ -265,7 +265,8 @@ export component StripIcon inherits Rectangle {
 }
 
 // The head of the strip's group of hidden tabs: a rule, and a button
-// that opens the group or shuts it, its count of tabs beside the eye.
+// that opens the group or shuts it, a chevron down while it is shut
+// and up while it is open.
 component HiddenToggle inherits Rectangle {
     in property <bool> open;
     /// A tab dragged over it, to be hidden where it is dropped.
@@ -291,21 +292,13 @@ component HiddenToggle inherits Rectangle {
     }
     HorizontalLayout {
         alignment: center;
-        spacing: 2px;
         padding-top: 3px;
         Image {
             accessible-role: none;
-            source: @image-url("../icons/eye-off.svg");
-            width: 14px;
-            height: 14px;
+            source: root.open ? @image-url("../icons/chevron-up.svg") : @image-url("../icons/chevron-down.svg");
+            width: 12px;
+            height: 12px;
             y: (parent.height - self.height) / 2;
-            colorize: ta.has-hover ? Theme.text : Theme.text-muted;
-        }
-        Image {
-            accessible-role: none;
-            source: root.open ? @image-url("../icons/chevron-down.svg") : @image-url("../icons/chevron-right.svg");
-            width: 10px;
-            height: 10px;
             colorize: ta.has-hover ? Theme.text : Theme.text-muted;
         }
     }

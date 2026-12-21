@@ -25,8 +25,9 @@ Nothing hidden hides an edit. A hidden section that holds a change no
 tab on show draws (no custom tab holds it) is drawn in its tab all the
 same, faded, in a dashed box, marked Hidden.
 
-The hidden tabs gather at the foot of the strip, under a button (an
-eye struck through, and a chevron) that opens their group or shuts it.
+The hidden tabs gather at the foot of the strip, under a button (a
+chevron, down while shut and up while open) that opens their group or
+shuts it.
 The group starts shut at each run. Open, it lists every hidden tab in
 the strip's order; shut, only those that hold a change no tab on show
 draws, and the one open now by its key (C, M, E, W for the white
