@@ -15,7 +15,7 @@ export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeStrip, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, SliderHold, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
-import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
+import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow, TabRow, TabSectionRow } from "structs.slint";
 import { ViewSection } from "panel/view-section.slint";
 import { LibraryBar } from "panel/library-bar.slint";
 import { BesidePane } from "panel/beside.slint";
@@ -1802,7 +1802,39 @@ export component App inherits Window {
         if (root.shown-tab == "Favorites") { keys.focus(); }
         root.toggle-favorite(section);
     }
-    property <bool> show-global-adjustments: root.shown-tab == "Develop" || root.shown-tab == "Favorites";
+    /// Whether a section of a built-in view is on show: false for one
+    /// hidden on Settings, Editing, unless it holds an edit no tab on
+    /// show draws (`panel::panels`). Asked again whenever
+    /// `panels-epoch` moves, which the host does with every change to
+    /// what is hidden, and as the resets change.
+    in property <int> panels-epoch;
+    pure callback section-shown(string, string, int, SectionResets) -> bool;
+    /// Whether a section of a built-in view is drawn only for the edit
+    /// it holds, hidden as it is: marked as hidden.
+    pure callback section-ghost(string, string, int, SectionResets) -> bool;
+    /// Whether a section in the stack on the tab shown is such a one.
+    public pure function ghosted(section: string) -> bool {
+        let tab-view = root.shown-tab == "Develop" ? "develop" : root.shown-tab == "Effects" ? "effects" : "";
+        return tab-view != "" && root.section-ghost(tab-view, section, root.panels-epoch, root.section-resets);
+    }
+    /// Whether the stack draws `view`'s picture section `section` on
+    /// the tab shown: every section Favorites lists, and a built-in
+    /// tab's own unless hidden. A mask's sections ask the Masks tab
+    /// themselves.
+    pure function shows(view: string, section: string) -> bool {
+        if (root.shown-tab == "Favorites") { return true; }
+        let tab = view == "develop" ? "Develop" : view == "effects" ? "Effects" : view == "film" ? "Film" : "";
+        return root.shown-tab == tab
+            && root.section-shown(view, section, root.panels-epoch, root.section-resets);
+    }
+    /// Settings, Editing, DEVELOP TABS: the tabs whose sections can be
+    /// hidden, the sections of the one opened there (its id in
+    /// `tab-editing`, or empty), and a section switched on or off.
+    in property <[TabRow]> tab-rows;
+    in property <[TabSectionRow]> tab-sections;
+    in property <string> tab-editing;
+    callback tab-section-changed(string, string, bool);
+    callback tab-edit(string);
     property <[string]> adjustment-order: root.shown-tab == "Favorites" ? root.favorites-order
         : root.shown-tab == "Effects" ? root.effects-order
         : root.shown-tab == "Film" ? root.film-order : root.develop-order;
@@ -6984,6 +7016,9 @@ export component App inherits Window {
                             for section[i] in root.adjustment-order: slot := SectionSlot {
                                 index: i;
                                 drag: develop-stack.state;
+                                ghost: root.ghosted(section);
+                                // A section drawn though hidden from its tab, for the edit it holds
+                                ghost-note: @tr("Hidden");
                                 consider(at, top) => { develop-stack.consider(at, top); }
                                 // New mask's section brought into view, wherever the order
                                 // put it, once it is laid out: its name takes the keys.
@@ -7081,7 +7116,7 @@ export component App inherits Window {
                                     renamed => { root.renamed(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "look" && root.show-global-adjustments: LookSection {
+                                if section == "look" && root.shows("develop", section): LookSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7121,7 +7156,7 @@ export component App inherits Window {
                                 // Global only: a mask carries a look, and a
                                 // picture is a negative or it is not, so this one
                                 // is not offered on the Masks tab.
-                                if section == "negative": NegativeSection {
+                                if section == "negative" && root.shows("film", section): NegativeSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7153,7 +7188,7 @@ export component App inherits Window {
                                     develop-changed => { root.develop-changed(); }
                                     apply-to-roll => { root.negative-apply-to-roll(); }
                                 }
-                                if section == "white-balance" && root.show-global-adjustments: WhiteBalanceSection {
+                                if section == "white-balance" && root.shows("develop", section): WhiteBalanceSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7220,7 +7255,7 @@ export component App inherits Window {
                                     monochrome: root.monochrome-open;
                                     develop-changed => { root.view-changed(); }
                                 }
-                                if section == "camera" && root.show-global-adjustments: CameraSection {
+                                if section == "camera" && root.shows("develop", section): CameraSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7248,7 +7283,7 @@ export component App inherits Window {
                                     camera-profile-group-toggled(key) => { root.camera-profile-group-toggled(key); }
                                     camera-profiles-all-changed => { root.camera-profiles-all-changed(); }
                                 }
-                                if section == "light" && (root.shown-tab == "Develop" || root.shown-tab == "Favorites" || (root.shown-tab == "Masks" && root.target > 0)): LightSection {
+                                if section == "light" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): LightSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7283,7 +7318,7 @@ export component App inherits Window {
                                     show-highlight-fill: root.target == 0 && root.highlight-fill-shown;
                                     develop-changed => { root.develop-changed(); }
                                 }
-                                if section == "color" && (root.shown-tab == "Develop" || root.shown-tab == "Favorites" || (root.shown-tab == "Masks" && root.target > 0)): ColorSection {
+                                if section == "color" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): ColorSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7305,7 +7340,7 @@ export component App inherits Window {
                                     dull: root.dull;
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "curves" && (root.shown-tab == "Develop" || root.shown-tab == "Favorites" || (root.shown-tab == "Masks" && root.target > 0)): CurvesSection {
+                                if section == "curves" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): CurvesSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7350,7 +7385,7 @@ export component App inherits Window {
                                     parametric-changed => { root.parametric-changed(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "mixer" && (root.shown-tab == "Develop" || root.shown-tab == "Favorites" || (root.shown-tab == "Masks" && root.target > 0)): MixerSection {
+                                if section == "mixer" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): MixerSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7383,7 +7418,7 @@ export component App inherits Window {
                                 // Global only: a mask carries a look, and a
                                 // picture is mono or it is not, so this one
                                 // is not offered on the Masks tab.
-                                if section == "black-and-white" && root.show-global-adjustments: BlackWhiteSection {
+                                if section == "black-and-white" && root.shows("develop", section): BlackWhiteSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7409,7 +7444,7 @@ export component App inherits Window {
                                     bw-reset => { root.bw-reset(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "grading" && (root.shown-tab == "Develop" || root.shown-tab == "Favorites" || (root.shown-tab == "Masks" && root.target > 0)): GradingSection {
+                                if section == "grading" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): GradingSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7452,7 +7487,7 @@ export component App inherits Window {
                                 // and a look's, so the global picture and
                                 // every mask can carry one, each with its
                                 // switch.
-                                if section == "tint" && (root.shown-tab == "Develop" || root.shown-tab == "Favorites" || (root.shown-tab == "Masks" && root.target > 0)): TintSection {
+                                if section == "tint" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): TintSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7523,7 +7558,7 @@ export component App inherits Window {
                                     detail-output-threshold-own <=> root.local-output-sharpen-threshold-own;
                                     develop-changed => { root.view-changed(); }
                                 }
-                                if section == "noise" && root.show-global-adjustments: NoiseSection {
+                                if section == "noise" && root.shows("develop", section): NoiseSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7554,7 +7589,7 @@ export component App inherits Window {
                                     develop-changed => { root.develop-changed(); }
                                     merge-again => { root.merge-again(); }
                                 }
-                                if section == "lens" && root.show-global-adjustments: LensSection {
+                                if section == "lens" && root.shows("develop", section): LensSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7619,7 +7654,7 @@ export component App inherits Window {
                                 // Structure of the engine's guided filter: a
                                 // develop op, so the worker runs it, after the
                                 // retouch and before the sharpen.
-                                if section == "detail" && root.show-global-adjustments: DetailSection {
+                                if section == "detail" && root.shows("develop", section): DetailSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7640,7 +7675,7 @@ export component App inherits Window {
                                     detail-dehaze <=> root.detail-dehaze;
                                     develop-changed => { root.develop-changed(); }
                                 }
-                                if section == "sharpen" && root.show-global-adjustments: SharpenSection {
+                                if section == "sharpen" && root.shows("develop", section): SharpenSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7667,7 +7702,7 @@ export component App inherits Window {
                                 }
                                 // The unsharp mask on the finished picture,
                                 // after the tone work: the viewport's to draw.
-                                if section == "output-sharpen" && root.show-global-adjustments: OutputSharpenSection {
+                                if section == "output-sharpen" && root.shows("develop", section): OutputSharpenSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7706,7 +7741,7 @@ export component App inherits Window {
                                     local-amount <=> root.local-grain-amount;
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "proof" && root.show-global-adjustments: ProofSection {
+                                if section == "proof" && root.shows("develop", section): ProofSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7724,7 +7759,7 @@ export component App inherits Window {
                                     proof-changed => { root.proof-changed(); }
                                     choose-proof-file => { root.choose-proof-file(); }
                                 }
-                                if section == "monitor" && root.show-global-adjustments: MonitorSection {
+                                if section == "monitor" && root.shows("develop", section): MonitorSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7746,7 +7781,7 @@ export component App inherits Window {
                                     canvas-names: root.canvas-names;
                                     canvas-changed => { root.canvas-changed(); }
                                 }
-                                if section == "demosaic" && root.show-global-adjustments: DemosaicSection {
+                                if section == "demosaic" && root.shows("develop", section): DemosaicSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7770,7 +7805,7 @@ export component App inherits Window {
                                     hot-pixels-takes: root.hot-pixels-takes;
                                     hot-pixels-picked(v) => { root.develop-changed(); }
                                 }
-                                if section == "film" && root.film-shown: FilmSection {
+                                if section == "film" && root.film-shown && root.shows("film", section): FilmSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7803,7 +7838,7 @@ export component App inherits Window {
                                     fetch-enabled: root.film-data-fetch-enabled;
                                     fetch => { root.film-data-fetch(); }
                                 }
-                                if section == "vignette": VignetteSection {
+                                if section == "vignette" && root.shows("effects", section): VignetteSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7826,7 +7861,7 @@ export component App inherits Window {
                                     pick-started(a) => { root.pick-started(a); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "grain" && (root.shown-tab == "Effects" || root.shown-tab == "Favorites"): GrainSection {
+                                if section == "grain" && root.shows("effects", section): GrainSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7854,7 +7889,7 @@ export component App inherits Window {
                                 // op, after the Detail section and before the
                                 // sharpen, each effect a section with its own
                                 // switch.
-                                if section == "bloom": BloomSection {
+                                if section == "bloom" && root.shows("effects", section): BloomSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7873,7 +7908,7 @@ export component App inherits Window {
                                     bloom-threshold <=> root.bloom-threshold;
                                     develop-changed => { root.develop-changed(); }
                                 }
-                                if section == "halation": HalationSection {
+                                if section == "halation" && root.shows("effects", section): HalationSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7896,7 +7931,7 @@ export component App inherits Window {
                                     hue-circle: root.hue-circle;
                                     develop-changed => { root.develop-changed(); }
                                 }
-                                if section == "diffusion": DiffusionSection {
+                                if section == "diffusion" && root.shows("effects", section): DiffusionSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -7916,7 +7951,7 @@ export component App inherits Window {
                                 }
                                 // The lens blur: a develop op, after the
                                 // retouch and before the Detail section.
-                                if section == "lens-blur": LensBlurSection {
+                                if section == "lens-blur" && root.shows("effects", section): LensBlurSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.is-favorite(section);
                                     favorite-clicked => { root.star(section); }
@@ -9984,6 +10019,11 @@ export component App inherits Window {
         menu-bar-changed => { root.menu-bar-changed(); }
         section-order-moved: root.section-order-moved;
         section-order-reset => { root.section-order-reset(); }
+        tab-rows: root.tab-rows;
+        tab-sections: root.tab-sections;
+        tab-editing: root.tab-editing;
+        tab-section-changed(tab, section, on) => { root.tab-section-changed(tab, section, on); }
+        tab-edit(id) => { root.tab-edit(id); }
         start-choice <=> root.start-choice;
         start-folder: root.start-folder;
         start-picked(c) => { root.start-picked(c); }

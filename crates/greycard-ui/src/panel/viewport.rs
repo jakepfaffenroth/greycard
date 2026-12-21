@@ -1263,7 +1263,7 @@ pub(crate) fn dropper_down(st: &mut State, app: &App) -> bool {
 }
 
 /// The global section carrying each dropper. Range belongs only to a mask.
-fn dropper_section(kind: &str) -> Option<&'static str> {
+pub(crate) fn dropper_section(kind: &str) -> Option<&'static str> {
     match kind {
         "White" => Some("white-balance"),
         "Curve" => Some("curves"),
@@ -1277,12 +1277,19 @@ fn dropper_section(kind: &str) -> Option<&'static str> {
 }
 
 /// Called after unpinning, outside any state borrow. Only Favorites lost
-/// a section. Use the normal stop path to restore the Negative or
-/// Defringe pass and discard any pick drag along with its hint.
+/// a section.
 pub(crate) fn favorite_removed(app: &App, section: &str) {
     if app.get_panel_tab() != "Favorites" {
         return;
     }
+    section_gone(app, section);
+}
+
+/// What `section` held on the panel let go, now it is gone from the
+/// tab shown: unstarred on Favorites, or hidden on its own tab. Use the
+/// normal stop path to restore the Negative or Defringe pass and
+/// discard any pick drag along with its hint.
+pub(crate) fn section_gone(app: &App, section: &str) {
     app.global::<crate::Typing>().invoke_close_all();
     crate::panel::edit::hold_dropped(app);
     if dropper_section(&app.get_picking()) == Some(section) {

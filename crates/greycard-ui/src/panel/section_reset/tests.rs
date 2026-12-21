@@ -220,7 +220,8 @@ fn the_window_draws_a_reset_on_every_section_that_has_one() {
         v.sort_unstable();
         v
     };
-    let develop = names(&|c| !c.contains("\"Masks\"") || c.contains("\"Develop\""));
+    // A section Develop shares with a mask asks `shows` for Develop.
+    let develop = names(&|c| !c.contains("\"Masks\"") || c.contains("shows(\"develop\""));
     assert_eq!(develop, sorted(SECTIONS), "Develop's and the Crop tab's");
     let masks = names(&|c| c.contains("\"Masks\""));
     assert_eq!(masks, sorted(MASK_SECTIONS), "a mask's");

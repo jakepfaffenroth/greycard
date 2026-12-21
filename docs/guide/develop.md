@@ -159,6 +159,15 @@ the film data is installed or offered. If it is your only favorite,
 the tab and menu item disappear when **FILM** is unavailable, and
 `*` does nothing.
 
+### Hiding sections
+
+To keep **Edit** or **Effects** short, open **Settings → Editing**,
+find **DEVELOP TABS**, click a tab to list its sections, and uncheck
+to hide from that tab. A hidden section still applies its
+settings. If one holds an edit, from a preset or a paste for example,
+it shows on its tab all the same, faded and marked **Hidden**, until
+you reset it. Starred sections always show in **Favorites**.
+
 ## Look
 
 **LOOK** is the first section, since a look is usually the first

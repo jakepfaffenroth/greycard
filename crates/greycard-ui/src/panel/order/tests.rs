@@ -344,6 +344,7 @@ fn develop(height: f32) -> App {
     app.window()
         .set_size(slint::LogicalSize::new(1500.0, height));
     install(&app);
+    crate::panel::panels::install(&app);
     for (_, _, set) in crate::panel::edit::FOLDS {
         set(&app, true);
     }
@@ -2228,4 +2229,130 @@ fn film_is_its_own_tab_s_and_leaves_a_saved_develop_order() {
         reconcile(first_of("film"), &[]),
         names_of(&["negative", "film"])
     );
+}
+
+/// The names of `names` whose slot in the one stack holds a section.
+fn drawn(app: &App, names: Vec<String>) -> Vec<String> {
+    settle(app);
+    slots(app, "develop-stack")
+        .iter()
+        .zip(names)
+        .filter(|(s, _)| sections_in(s) == 1)
+        .map(|(_, n)| n)
+        .collect()
+}
+
+/// A section hidden on Settings, Editing, DEVELOP TABS leaves its slot
+/// empty on Edit, the others drawn as ever, and a mask's own LIGHT on
+/// the Masks tab stays.
+#[test]
+fn a_section_hidden_on_develop_tabs_is_not_drawn_on_edit() {
+    let app = develop(1400.0);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let settings = crate::settings::Settings {
+        hidden_sections: [(
+            "develop".to_string(),
+            vec!["light".to_string(), "tint".to_string()],
+        )]
+        .into(),
+        ..Default::default()
+    };
+    crate::panel::panels::show(&app, &settings);
+    let want: Vec<String> = first_of("develop")
+        .iter()
+        .filter(|n| !["mask", "grain", "light", "tint"].contains(n))
+        .map(|n| n.to_string())
+        .collect();
+    assert_eq!(drawn(&app, model_of(&app, "develop")), want);
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_target_changed(1);
+    assert!(drawn(&app, model_of(&app, "develop")).contains(&"light".to_string()));
+}
+
+/// A section switched off on DEVELOP TABS is gone from Effects at once,
+/// kept in the settings, and back when switched on again.
+#[test]
+fn a_section_switched_off_on_develop_tabs_leaves_effects() {
+    let _scratch = Scratch::new("hide");
+    let app = develop(1400.0);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_panel_tab("Effects".into());
+    assert!(drawn(&app, model_of(&app, "effects")).contains(&"bloom".to_string()));
+    app.invoke_tab_edit("effects".into());
+    let rows: Vec<String> = app
+        .get_tab_sections()
+        .iter()
+        .map(|r| r.id.to_string())
+        .collect();
+    assert_eq!(rows, names_of(first_of("effects")));
+
+    app.invoke_tab_section_changed("effects".into(), "bloom".into(), false);
+
+    assert!(!drawn(&app, model_of(&app, "effects")).contains(&"bloom".to_string()));
+    assert!(
+        app.get_tab_sections()
+            .iter()
+            .any(|r| r.id == "bloom" && !r.on)
+    );
+    app.invoke_tab_section_changed("effects".into(), "bloom".into(), true);
+    assert!(drawn(&app, model_of(&app, "effects")).contains(&"bloom".to_string()));
+}
+
+/// A hidden section that holds an edit no tab on show draws is drawn on
+/// Edit all the same, and marked; its edit undone, it is gone again.
+/// Starred, Favorites draws it, so Edit does not.
+#[test]
+fn a_hidden_section_with_an_edit_is_drawn_and_marked() {
+    let app = develop(1400.0);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let settings = crate::settings::Settings {
+        hidden_sections: [("develop".to_string(), vec!["light".to_string()])].into(),
+        ..Default::default()
+    };
+    crate::panel::panels::show(&app, &settings);
+    let light = "light".to_string();
+    assert!(!drawn(&app, model_of(&app, "develop")).contains(&light));
+    app.set_section_resets(crate::SectionResets {
+        light: true,
+        ..Default::default()
+    });
+    assert!(drawn(&app, model_of(&app, "develop")).contains(&light));
+    assert!(app.invoke_ghosted("light".into()));
+    assert!(!app.invoke_ghosted("color".into()));
+
+    show_favorites(&app, std::slice::from_ref(&light));
+    assert!(!drawn(&app, model_of(&app, "develop")).contains(&light));
+    assert!(!app.invoke_ghosted("light".into()));
+    app.set_panel_tab("Favorites".into());
+    assert_eq!(drawn(&app, favorites(&app)), std::slice::from_ref(&light));
+    assert!(!app.invoke_ghosted("light".into()));
+
+    show_favorites(&app, &[]);
+    app.set_panel_tab("Develop".into());
+    app.set_section_resets(Default::default());
+    assert!(!drawn(&app, model_of(&app, "develop")).contains(&light));
+}
+
+/// With White balance hidden, W's picker still has its button: the
+/// section is drawn and marked while the picker is armed, and gone
+/// again once it is put down.
+#[test]
+fn a_hidden_section_is_drawn_while_its_dropper_is_armed() {
+    let app = develop(1400.0);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let settings = crate::settings::Settings {
+        hidden_sections: [("develop".to_string(), vec!["white-balance".to_string()])].into(),
+        ..Default::default()
+    };
+    crate::panel::panels::show(&app, &settings);
+    let white = "white-balance".to_string();
+    assert!(!drawn(&app, model_of(&app, "develop")).contains(&white));
+
+    app.set_picking("White".into());
+    assert!(drawn(&app, model_of(&app, "develop")).contains(&white));
+    assert!(app.invoke_ghosted(white.as_str().into()));
+
+    app.set_picking("".into());
+    assert!(!drawn(&app, model_of(&app, "develop")).contains(&white));
 }
