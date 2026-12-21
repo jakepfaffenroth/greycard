@@ -986,12 +986,12 @@ msgstr ""
 msgid "COLLECTIONS"
 msgstr ""
 
-#. The collections' header button: draw them as a tree of sets again
+#. The collections' header command: draw them as a tree of sets again
 #: crates/greycard-slint/ui/panel/collections.slint
 msgid "Show as tree"
 msgstr ""
 
-#. The collections' header button: draw them as one flat list, each with its set
+#. The collections' header command: draw them as one flat list, each with its set
 #: crates/greycard-slint/ui/panel/collections.slint
 msgid "Show as list"
 msgstr ""

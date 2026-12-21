@@ -509,7 +509,7 @@ fn frames_dragged_onto_a_collection_go_into_it() {
     crate::testing::drag(app, &[(yx, yy), (yx + 12.0, yy), (px, py)]);
     land_sent(state, app, worker);
     assert_eq!(hints(&s, &picks), ["shoot/y.tif"]);
-    assert_eq!(app.get_status(), "1 photo added to Trips/Picks");
+    assert_eq!(app.get_status(), "1 frame added to Trips/Picks");
     assert!(s.files[1].exists());
     // x and z chosen, the drag from z: both go.
     let (x, z) = {

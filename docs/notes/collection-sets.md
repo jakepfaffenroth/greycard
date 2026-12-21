@@ -103,7 +103,7 @@ the collections each time the pane is shown.
 
 ## Tree or list
 
-The pane's header button switches the tree for the old flat list and
+The pane's header command switches the tree for the old flat list and
 back, for a library whose sets are few or whose names are easier read
 whole. The list is every collection and smart collection at the top in
 the store's order, its set muted before its name as before, and no set
@@ -111,8 +111,10 @@ rows. The choice is a window preference, `collections_as_list` in the
 settings, false for the tree; the open sets are kept either way, so the
 tree comes back as it was left. A drag in the list works as in the
 tree: onto a row moves into that row's set, past the end to the top
-level. The button shows the way it would switch to: a list icon and
-Show as list in the tree, a tree icon and Show as tree in the list.
+level. The command says the way it would switch to: Show as list in
+the tree, Show as tree in the list. It is the section's `action`, the
+words at the header's right, so the switch needs nothing new in the
+section kit and works with the section folded.
 
 ## A collection that holds collections
 

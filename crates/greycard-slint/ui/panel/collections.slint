@@ -287,13 +287,12 @@ export component CollectionsSection inherits Section {
     collapsed <=> root.collapsed-collections;
     shares: true;
     body-spacing: Theme.space-1;
-    // The way it would be drawn next.
-    tool-icon: root.as-list ? @image-url("../icons/list-tree.svg") : @image-url("../icons/list.svg");
-    // The collections' header button: draw them as a tree of sets again
-    tool-label: root.as-list ? @tr("Show as tree")
-        // The collections' header button: draw them as one flat list, each with its set
+    // The way it would be drawn next, as the header's command.
+    // The collections' header command: draw them as a tree of sets again
+    action: root.as-list ? @tr("Show as tree")
+        // The collections' header command: draw them as one flat list, each with its set
         : @tr("Show as list");
-    tool-clicked => { root.focus-keys(); root.as-list-toggled(); }
+    action-clicked => { root.focus-keys(); root.as-list-toggled(); }
 
     function open-menu(l: CollectionLine, x: length, y: length) {
         root.focus-keys();
