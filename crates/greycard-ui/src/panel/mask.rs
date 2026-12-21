@@ -2138,6 +2138,9 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
+            // A hidden tab opened by its key shows on the strip while
+            // it is open (`panel::panels`).
+            crate::panel::panels::tab_changed(&app, &tab);
             let mut st = state.borrow_mut();
             // A slider held as the tab switches (its key pressed over
             // the drag) has gone with the tab.

@@ -2,7 +2,7 @@ use std::collections::BTreeMap;
 
 use i_slint_backend_testing::ElementHandle;
 use slint::platform::{PointerEventButton, WindowEvent};
-use slint::{ComponentHandle, LogicalPosition};
+use slint::{ComponentHandle, LogicalPosition, Model};
 
 use super::*;
 use crate::testing::{click, press, remove_dir_retry, settle, window};
@@ -349,6 +349,101 @@ fn develop(height: f32) -> App {
     }
     settle(&app);
     app
+}
+
+/// Favorites' sections, as the layout holds them.
+fn favorites() -> Vec<String> {
+    crate::panel::panels::with(|l| {
+        l.custom(crate::panel::panels::FAVORITES)
+            .map(|t| t.sections.clone())
+    })
+    .expect("Favorites")
+}
+
+/// Favorites' sections as the settings file keeps them.
+fn favorites_kept() -> Vec<String> {
+    crate::settings::Settings::load()
+        .custom_tabs
+        .into_iter()
+        .find(|t| t.id == crate::panel::panels::FAVORITES)
+        .map(|t| t.sections)
+        .unwrap_or_default()
+}
+
+/// The sections starred while Favorites was a list of its own are read
+/// leniently and go in the Favorites tab, each known section once; a
+/// star on anything else changes nothing.
+#[test]
+fn favorites_keep_only_chosen_global_sections_once() {
+    use crate::settings::Settings;
+    let _scratch = Scratch::new("favorites-read");
+    let app = window(3);
+    install(&app);
+    for text in ["{}", r#"{"favorite_sections":true}"#] {
+        let settings: Settings = serde_json::from_str(text).unwrap();
+        assert!(settings.favorite_sections.is_empty());
+    }
+    let settings: Settings = serde_json::from_str(
+        r#"{"favorite_sections":["film","mask","grain",3,"light","grain","crop","gone","bloom"]}"#,
+    )
+    .unwrap();
+    crate::panel::panels::show(&app, &settings);
+    let want = names_of(&["film", "grain", "light", "bloom"]);
+    assert_eq!(favorites(), want);
+    let shown = crate::panel::panels::with(|l| l.tab_shown(crate::panel::panels::FAVORITES));
+    assert!(shown, "a list starred shows Favorites");
+    for name in ["mask", "crop", "history", "gone"] {
+        app.invoke_toggle_favorite(name.into());
+    }
+    assert_eq!(favorites(), want);
+}
+
+/// A drag on Favorites orders Favorites alone, kept in the settings and
+/// untouched by Reset section order; a star first shows the hidden tab.
+#[test]
+fn dragging_favorites_changes_only_the_selection_order_and_reset_keeps_it() {
+    use crate::settings::Settings;
+    let _scratch = Scratch::new("favorites-drag");
+    let app = develop(1400.0);
+    crate::panel::panels::show(&app, &Settings::default());
+    let shown = || crate::panel::panels::with(|l| l.tab_shown(crate::panel::panels::FAVORITES));
+    assert!(!shown(), "hidden until a star");
+    for name in ["look", "camera", "light"] {
+        app.invoke_toggle_favorite(name.into());
+        assert!(crate::panel::panels::holds(
+            crate::panel::panels::FAVORITES,
+            name
+        ));
+    }
+    assert!(shown());
+    assert_eq!(favorites_kept(), ["look", "camera", "light"]);
+    crate::panel::panels::go_to(&app, crate::panel::panels::FAVORITES);
+    settle(&app);
+    assert_eq!(app.get_panel_tab(), "Custom");
+    let look = header(&app, "LookSection");
+    let camera = header(&app, "CameraSection");
+    let light = header(&app, "LightSection");
+    let between = (look.0, (camera.1 + light.1) / 2.0);
+    drag_through(&app, look, &[(look.0, look.1 + 12.0), between]);
+    let want = names_of(&["camera", "look", "light"]);
+    assert_eq!(favorites(), want);
+    assert_eq!(favorites_kept(), want);
+    assert!(saved().is_empty());
+    assert!(!app.get_section_order_moved());
+    assert_eq!(order_of(&app, "develop"), names_of(first_of("develop")));
+    app.invoke_section_moved("crop".into(), 2, 0, 3);
+    app.invoke_section_order_reset();
+    assert_eq!(favorites(), want);
+    let next = window(3);
+    install(&next);
+    crate::panel::panels::show(&next, &Settings::load());
+    assert_eq!(favorites(), want);
+    next.invoke_toggle_favorite("look".into());
+    assert!(!crate::panel::panels::holds(
+        crate::panel::panels::FAVORITES,
+        "look"
+    ));
+    assert_eq!(favorites_kept(), ["camera", "light"]);
 }
 
 /// A header dragged moves its section where it is dropped, down past
@@ -739,8 +834,10 @@ fn every_name_in_every_order_is_a_section() {
         ("Cull", "cull-stack", "cull"),
         ("Crop", "crop-stack", "crop"),
         ("Retouch", "retouch-stack", "retouch"),
-        ("Effects", "effects-stack", "effects"),
-        ("Film", "film-stack", "film"),
+        // One stack draws Develop, Masks, Effects, Film, and a custom
+        // tab (`panel::panels`).
+        ("Effects", "develop-stack", "effects"),
+        ("Film", "develop-stack", "film"),
     ] {
         app.set_panel_tab(tab.into());
         check(&app, id, view, first_of(view));
@@ -2163,4 +2260,221 @@ fn film_is_its_own_tab_s_and_leaves_a_saved_develop_order() {
         reconcile(first_of("film"), &[]),
         names_of(&["negative", "film"])
     );
+}
+
+/// The names of `names` whose slot in the one stack holds a section.
+fn drawn(app: &App, names: Vec<String>) -> Vec<String> {
+    settle(app);
+    slots(app, "develop-stack")
+        .iter()
+        .zip(names)
+        .filter(|(s, _)| sections_in(s) == 1)
+        .map(|(_, n)| n)
+        .collect()
+}
+
+/// A section hidden on Settings' Tabs (`panel::panels`) leaves its slot
+/// empty on Edit, the others drawn as ever, and a mask's own LIGHT on
+/// the Masks tab stays.
+#[test]
+fn a_section_hidden_on_settings_tabs_is_not_drawn_on_edit() {
+    let app = develop(1400.0);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let settings = crate::settings::Settings {
+        hidden_sections: [(
+            "develop".to_string(),
+            vec!["light".to_string(), "tint".to_string()],
+        )]
+        .into(),
+        ..Default::default()
+    };
+    crate::panel::panels::show(&app, &settings);
+    let want: Vec<String> = first_of("develop")
+        .iter()
+        .filter(|n| !["mask", "grain", "light", "tint"].contains(n))
+        .map(|n| n.to_string())
+        .collect();
+    assert_eq!(drawn(&app, model_of(&app, "develop")), want);
+    app.set_panel_tab("Masks".into());
+    app.invoke_new_mask();
+    app.invoke_target_changed(1);
+    assert!(drawn(&app, model_of(&app, "develop")).contains(&"light".to_string()));
+}
+
+/// A custom tab draws its own sections, from Edit, Effects, and Film,
+/// in its own order, and sits at the foot of the tool strip; a built-in
+/// tab hidden there is gone from it.
+#[test]
+fn a_custom_tab_draws_its_sections_in_its_order() {
+    let app = develop(1400.0);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    app.set_film_available(true);
+    app.set_raw_input(true);
+    let mine = ["vignette", "light", "film", "curves"];
+    let settings = crate::settings::Settings {
+        hidden_tabs: vec!["remove".to_string()],
+        custom_tabs: vec![crate::panel::panels::CustomTab {
+            id: "custom-1".into(),
+            name: "Mine".into(),
+            icon: "star".into(),
+            sections: mine.iter().map(|s| s.to_string()).collect(),
+            key: String::new(),
+        }],
+        ..Default::default()
+    };
+    crate::panel::panels::show(&app, &settings);
+    let ids: Vec<String> = app
+        .get_develop_tools()
+        .iter()
+        .map(|t| t.id.to_string())
+        .collect();
+    // Favorites, empty and hidden, in the hidden group with Retouch.
+    assert_eq!(
+        ids,
+        [
+            "edit",
+            "crop",
+            "masks",
+            "effects",
+            "film",
+            "custom-1",
+            "remove",
+            "favorites"
+        ]
+    );
+    assert_eq!(
+        app.get_develop_tool_dots().row_count(),
+        0,
+        "no frame, no dots"
+    );
+    app.invoke_custom_chosen("custom-1".into());
+    app.set_custom_panel("custom-1".into());
+    app.set_panel_tab("Custom".into());
+    let order: Vec<String> = app
+        .get_custom_order()
+        .iter()
+        .map(|s| s.to_string())
+        .collect();
+    assert_eq!(order, names_of(&mine));
+    assert_eq!(drawn(&app, order), names_of(&mine));
+    assert_eq!(app.get_tool_lit(), "custom-1");
+}
+
+/// A hidden section that holds an edit no tab on show draws is drawn on
+/// Edit all the same, and marked; its edit undone, it is gone again.
+#[test]
+fn a_hidden_section_with_an_edit_is_drawn_and_marked() {
+    let app = develop(1400.0);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let settings = crate::settings::Settings {
+        hidden_sections: [("develop".to_string(), vec!["light".to_string()])].into(),
+        ..Default::default()
+    };
+    crate::panel::panels::show(&app, &settings);
+    assert!(!drawn(&app, model_of(&app, "develop")).contains(&"light".to_string()));
+    app.set_section_resets(crate::SectionResets {
+        light: true,
+        ..Default::default()
+    });
+    assert!(drawn(&app, model_of(&app, "develop")).contains(&"light".to_string()));
+    assert!(app.invoke_ghosted("light".into()));
+    assert!(!app.invoke_ghosted("color".into()));
+    app.set_section_resets(Default::default());
+    assert!(!drawn(&app, model_of(&app, "develop")).contains(&"light".to_string()));
+}
+
+/// A hidden tab is in the strip's rows after those on show, folded
+/// away while the group is shut; dropped on the group, a tab is hidden.
+#[test]
+fn the_hidden_group_folds_and_takes_a_dropped_tab() {
+    let app = develop(1400.0);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let settings = crate::settings::Settings {
+        hidden_tabs: vec!["crop".to_string()],
+        ..Default::default()
+    };
+    crate::panel::panels::show(&app, &settings);
+    let ids = |app: &App| -> Vec<String> {
+        app.get_develop_tools()
+            .iter()
+            .map(|t| t.id.to_string())
+            .collect()
+    };
+    // Favorites starts hidden, empty, after the built-ins.
+    assert_eq!(
+        ids(&app),
+        [
+            "edit",
+            "masks",
+            "remove",
+            "effects",
+            "film",
+            "crop",
+            "favorites"
+        ]
+    );
+    assert_eq!(app.get_develop_tool_split(), 5);
+    assert_eq!(app.get_develop_hidden_count(), 2);
+    let folded: Vec<bool> = app.get_develop_tool_folded().iter().collect();
+    assert_eq!(folded, [false, false, false, false, false, true, true]);
+    assert!(!app.get_develop_hidden_open());
+    app.invoke_tool_hidden_toggled();
+    assert!(app.get_develop_hidden_open());
+
+    // The group keeps the strip's first order.
+    app.invoke_tool_hid("masks".into());
+    assert_eq!(
+        ids(&app),
+        [
+            "edit",
+            "remove",
+            "effects",
+            "film",
+            "crop",
+            "masks",
+            "favorites"
+        ]
+    );
+    assert_eq!(app.get_develop_tool_split(), 4);
+    app.invoke_tool_reordered(4, 0);
+    assert_eq!(ids(&app)[0], "crop");
+}
+
+/// A custom tab's name typed and never entered is kept when the rows
+/// redraw, as they do when its sections are opened; a blank name keeps
+/// the one it had.
+#[test]
+fn a_typed_tab_name_outlives_a_redraw() {
+    let app = develop(1400.0);
+    let (_state, _worker) = crate::testing::state_for(&app, Vec::new());
+    let settings = crate::settings::Settings {
+        custom_tabs: vec![crate::panel::panels::CustomTab {
+            id: "custom-1".into(),
+            name: "My edit".into(),
+            icon: "star".into(),
+            sections: vec!["light".to_string()],
+            key: String::new(),
+        }],
+        ..Default::default()
+    };
+    crate::panel::panels::show(&app, &settings);
+    let name = |app: &App| {
+        app.get_tab_rows()
+            .iter()
+            .find(|r| r.id == "custom-1")
+            .map(|r| r.name.to_string())
+    };
+    app.invoke_tab_typed("custom-1".into(), "Portr".into());
+    app.invoke_tab_typed("custom-1".into(), "Portraits ".into());
+    app.invoke_tab_edit("custom-1".into());
+    assert_eq!(name(&app).as_deref(), Some("Portraits"));
+    app.invoke_tab_typed("custom-1".into(), "  ".into());
+    app.invoke_tab_renamed("custom-1".into(), "".into());
+    assert_eq!(name(&app).as_deref(), Some("Portraits"));
+    let tip = app
+        .get_develop_tools()
+        .iter()
+        .find(|t| t.id == "custom-1")
+        .map(|t| t.name.to_string());
+    assert_eq!(tip.as_deref(), Some("Portraits"));
 }

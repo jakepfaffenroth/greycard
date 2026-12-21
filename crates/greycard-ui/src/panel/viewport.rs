@@ -1262,11 +1262,56 @@ pub(crate) fn dropper_down(st: &mut State, app: &App) -> bool {
     kind == "Defringe" || kind == "Negative"
 }
 
+/// The global section carrying each dropper. Range belongs only to a mask.
+fn dropper_section(kind: &str) -> Option<&'static str> {
+    match kind {
+        "White" => Some("white-balance"),
+        "Curve" => Some("curves"),
+        "Mixer" => Some("mixer"),
+        "Defringe" => Some("lens"),
+        "Negative" => Some("negative"),
+        "Focus" => Some("lens-blur"),
+        "Vignette" => Some("vignette"),
+        _ => None,
+    }
+}
+
+/// Section `section` gone from custom tab `tab` (`panel::panels`),
+/// called outside any state borrow. On show, what it held goes as it
+/// would off the tab: a field typed in, a held slider, its dropper put
+/// down the normal way (which brings back the Negative or Defringe
+/// pass and drops a pick's drag and hint), the look list, a wheel.
+pub(crate) fn section_left(app: &App, tab: &str, section: &str) {
+    if app.get_panel_tab() != "Custom" || app.get_custom_panel() != tab {
+        return;
+    }
+    app.global::<crate::Typing>().invoke_close_all();
+    crate::panel::edit::hold_dropped(app);
+    if dropper_section(&app.get_picking()) == Some(section) {
+        app.invoke_stop_placing();
+    }
+    if section == "look" {
+        app.invoke_look_list_gone();
+    }
+    match (section, app.get_wheel_hand()) {
+        ("grading", 0..=2) | ("tint", crate::panel::color::TINT_HAND) => app.set_wheel_hand(-1),
+        _ => (),
+    }
+}
+
 /// Whether the dropper `kind`'s button is on the panel's `tab`, with a
 /// mask chosen (`masked`) or the global look. A dropper whose button
 /// is gone goes down, as a shape does off the Masks tab and a repair
 /// tool off the Retouch tab.
-pub(crate) fn dropper_on_tab(kind: &str, tab: &str, masked: bool) -> bool {
+pub(crate) fn dropper_on_tab(app: &App, kind: &str, tab: &str, masked: bool) -> bool {
+    // A custom tab (`panel::panels`) draws the picture's own sections,
+    // so a dropper whose section it lists, and never a mask's.
+    if tab == "Custom" {
+        let id = app.get_custom_panel();
+        return !masked
+            && dropper_section(kind)
+                .is_some_and(|section| crate::panel::panels::holds(&id, section));
+    }
     match kind {
         "White" | "Curve" | "Mixer" => tab == "Develop" || (tab == "Masks" && masked),
         "Defringe" => tab == "Develop",
@@ -1284,7 +1329,12 @@ pub(crate) fn dropper_on_tab(kind: &str, tab: &str, masked: bool) -> bool {
 pub(crate) fn dropper_off_panel(st: &mut State, app: &App) -> bool {
     let picking = app.get_picking();
     !picking.is_empty()
-        && !dropper_on_tab(&picking, &app.get_panel_tab(), st.develop.target.is_some())
+        && !dropper_on_tab(
+            app,
+            &picking,
+            &app.get_panel_tab(),
+            st.develop.target.is_some(),
+        )
         && dropper_down(st, app)
 }
 

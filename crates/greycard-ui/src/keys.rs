@@ -1022,6 +1022,42 @@ impl Keymap {
         })
     }
 
+    /// What `chord` does now in the Loupe or the grid, in the words
+    /// the sheet gives it; `None` when nothing has it, so a custom tab
+    /// may.
+    pub(crate) fn owner(&self, chord: &str, mac: bool) -> Option<String> {
+        let views = [
+            View {
+                loupe: true,
+                brush: false,
+            },
+            View {
+                loupe: false,
+                brush: false,
+            },
+            View {
+                loupe: true,
+                brush: true,
+            },
+        ];
+        let got = views
+            .iter()
+            .map(|v| self.resolve(chord, mac, *v))
+            .find(|r| !r.is_empty())?;
+        let does = actions()
+            .iter()
+            .find(|a| a.default == got)
+            .map(|a| a.does[0])
+            .or_else(|| {
+                TABLE
+                    .iter()
+                    .flat_map(|g| g.lines)
+                    .find(|b| b.chords.contains(&got.as_str()))
+                    .map(|b| b.does)
+            });
+        Some(does.map_or(got, |d| platform(&text(d), mac)))
+    }
+
     /// Each action whose chord something else has too, with what the
     /// others do: another action's first line, or a fixed line the
     /// action takes the chord from.
@@ -1516,9 +1552,16 @@ fn show(app: &App, query: &str) {
 }
 
 /// Put the Settings sheet's Keys rows up, as bound now.
-fn show_bindings(app: &App) {
+pub(crate) fn show_bindings(app: &App) {
+    // The strips' tips say the keys as bound now.
+    crate::sidebars::show(app);
     let mac = cfg!(target_os = "macos");
-    let rows = with_map(|m| binding_rows(m, mac));
+    let tabs = crate::panel::panels::with(|l| l.custom.clone());
+    let rows = with_map(|m| {
+        let mut rows = binding_rows(m, mac);
+        rows.extend(tab_rows(m, &tabs, mac));
+        rows
+    });
     app.set_key_bindings(ModelRc::from(Rc::new(VecModel::from(rows))));
     let key = |id: &str| match bound_now(id) {
         k if k.is_empty() => String::new(),
@@ -1526,6 +1569,96 @@ fn show_bindings(app: &App) {
     };
     app.set_visit_back_key(key("visit-back").into());
     app.set_visit_forward_key(key("visit-forward").into());
+}
+
+/// The Keys rows for the custom tabs, under their own heading: each
+/// tab's key ([`TAB`] and its id), "None" for none, red with what else
+/// has it when an action was moved onto it since.
+fn tab_rows(map: &Keymap, tabs: &[crate::panel::panels::CustomTab], mac: bool) -> Vec<BindRow> {
+    if tabs.is_empty() {
+        return Vec::new();
+    }
+    let mut out = vec![BindRow {
+        heading: true,
+        // Settings, Keys: the heading over the tabs made by hand
+        does: tr!("Custom tabs").into(),
+        ..Default::default()
+    }];
+    for t in tabs {
+        let other = if t.key.is_empty() {
+            None
+        } else {
+            map.owner(&t.key, mac)
+        };
+        let refused = TURNED_DOWN.with(|d| {
+            d.borrow()
+                .as_ref()
+                .filter(|(id, _)| *id == t.id)
+                .map(|(_, why)| why.clone())
+        });
+        out.push(BindRow {
+            heading: false,
+            id: format!("{TAB}{}", t.id).into(),
+            keys: said(&t.key, mac).into(),
+            does: t.title().into(),
+            also: refused
+                .or_else(|| other.as_ref().map(|o| platform(&tr!("Also: {}", o), mac)))
+                .unwrap_or_default()
+                .into(),
+            warn: other.is_some(),
+            ..Default::default()
+        });
+    }
+    out
+}
+
+thread_local! {
+    /// The custom tab last given a key something else has, and why it
+    /// was turned down: said on its row until its next key.
+    static TURNED_DOWN: RefCell<Option<(String, String)>> = const { RefCell::new(None) };
+}
+
+/// A custom tab's binding on the Keys rows: this and the tab's id.
+pub(crate) const TAB: &str = "tab:";
+
+/// Custom tab `tab` given the press named `n` from the Keys rows:
+/// Backspace or Delete alone takes its key off; a chord something
+/// else has, or no press can make, is turned down with what has it.
+fn tab_rebound(app: &App, tab: &str, n: &str) {
+    let mac = cfg!(target_os = "macos");
+    if n == "Backspace" || n == "Delete" {
+        TURNED_DOWN.with(|t| *t.borrow_mut() = None);
+        if crate::panel::panels::set_tab_key(app, tab, "") {
+            tracing::info!("keys: custom tab {tab} bound to no key");
+        }
+        return;
+    }
+    if !bindable(n) {
+        return;
+    }
+    let taken = with_map(|m| m.owner(n, mac)).or_else(|| {
+        crate::panel::panels::with(|l| {
+            l.tab_on(n)
+                .filter(|t| t.id != tab)
+                .map(crate::panel::panels::CustomTab::title)
+        })
+    });
+    if let Some(other) = taken {
+        tracing::info!("keys: custom tab {tab} not bound to {n}, which is {other:?}");
+        // Settings, Keys: a key asked for a custom tab that does something else
+        let why = tr!(
+            "{key} is already used for {other}.",
+            key = said(n, mac),
+            other = other
+        );
+        TURNED_DOWN.with(|t| *t.borrow_mut() = Some((tab.to_string(), why)));
+        show_bindings(app);
+        return;
+    }
+    TURNED_DOWN.with(|t| *t.borrow_mut() = None);
+    if crate::panel::panels::set_tab_key(app, tab, n) {
+        tracing::info!("keys: custom tab {tab} bound to {n}");
+    }
 }
 
 /// Each conflict, to the log.
@@ -1708,6 +1841,10 @@ pub(crate) fn install_sheet(app: &App, state: &Rc<Shared>) {
             let Some(app) = app_weak.upgrade() else {
                 return true;
             };
+            if let Some(tab) = id.strip_prefix(TAB) {
+                tab_rebound(&app, tab, &n);
+                return true;
+            }
             let none = n == "Backspace" || n == "Delete";
             let taken = KEYMAP.with(|m| {
                 let mut m = m.borrow_mut();
@@ -1732,6 +1869,7 @@ pub(crate) fn install_sheet(app: &App, state: &Rc<Shared>) {
             };
             KEYMAP.with(|m| m.borrow_mut().reset());
             tracing::info!("keys: every binding back to its default");
+            crate::panel::panels::clear_tab_keys(&app);
             changed(&app, &state);
             // The mouse side buttons row is on the same page, so it
             // resets too.
@@ -1768,7 +1906,19 @@ pub(crate) fn install(app: &App) {
                         && (a.get_placing() == "Brush" || !a.get_retouch_mode().is_empty()),
                 },
             );
-            chord(&text, ctrl, shift, alt, meta, view).into()
+            let got = chord(&text, ctrl, shift, alt, meta, view);
+            // A press nothing else has that a custom tab was given:
+            // the handler opens the tab (`key-tab`), empty otherwise.
+            let tab = if got.is_empty() && !view.brush {
+                let n = name(&text, ctrl, shift, alt, meta);
+                crate::panel::panels::with(|l| l.tab_on(&n).map(|t| t.id.clone()))
+            } else {
+                None
+            };
+            if let Some(app) = app_weak.upgrade() {
+                app.set_key_tab(tab.unwrap_or_default().into());
+            }
+            got.into()
         });
     }
     show(app, "");

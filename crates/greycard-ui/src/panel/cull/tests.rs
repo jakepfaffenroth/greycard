@@ -3710,6 +3710,42 @@ fn with_the_zoom_kept_a_frame_left_before_its_new_size_is_laid_out_carries() {
     near_view(view_of(&state), (1.0, (4500.0, 1000.0)), "the same spot");
 }
 
+/// Developed Cull left goes back to Favorites, the custom tab it was
+/// entered from, its sections as they were, though a JPEG landed
+/// meanwhile and took the film's section off the frame.
+#[test]
+fn leaving_developed_cull_restores_favorites() {
+    use crate::panel::panels::FAVORITES;
+    let sections: Vec<String> = vec!["film".into(), "grain".into()];
+    let (app, state, _worker) = developed_window(2, None);
+    app.set_raw_input(true);
+    app.set_film_available(true);
+    let settings = crate::settings::Settings {
+        custom_tabs: vec![crate::panel::panels::CustomTab {
+            id: FAVORITES.into(),
+            name: String::new(),
+            icon: "star".into(),
+            sections: sections.clone(),
+            key: String::new(),
+        }],
+        ..Default::default()
+    };
+    crate::panel::panels::show(&app, &settings);
+    crate::panel::panels::go_to(&app, FAVORITES);
+    crate::testing::settle(&app);
+    enter_developed(&mut state.borrow_mut(), &app);
+    // A JPEG lands while Cull owns the panel.
+    app.set_raw_input(false);
+    crate::testing::settle(&app);
+    assert_eq!(app.get_panel_tab(), CULL_TAB);
+    assert!(leave_developed(&mut state.borrow_mut(), &app));
+    crate::testing::settle(&app);
+    assert_eq!(app.get_panel_tab(), "Custom");
+    assert_eq!(app.get_custom_panel(), FAVORITES);
+    let kept = crate::panel::panels::with(|l| l.custom(FAVORITES).map(|t| t.sections.clone()));
+    assert_eq!(kept, Some(sections));
+}
+
 /// Cull drawn developed opens each frame as Develop does: fitted
 /// with the switch off, at the zoom kept on the same spot with it on.
 #[test]

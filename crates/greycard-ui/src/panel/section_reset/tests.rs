@@ -220,7 +220,9 @@ fn the_window_draws_a_reset_on_every_section_that_has_one() {
         v.sort_unstable();
         v
     };
-    let develop = names(&|c| c.contains("\"Develop\"") || !c.contains("shown-tab"));
+    // The picture's sections ask `shows` (`panel::panels`); the Crop
+    // tab's name no tab.
+    let develop = names(&|c| c.contains("root.shows(") || !c.contains("shown-tab"));
     assert_eq!(develop, sorted(SECTIONS), "Develop's and the Crop tab's");
     let masks = names(&|c| c.contains("\"Masks\""));
     assert_eq!(masks, sorted(MASK_SECTIONS), "a mask's");
@@ -323,6 +325,46 @@ fn resets_through_the_window(
     assert_eq!(current(state), before, "{title}: undone");
     assert_eq!(panel(app, state), before);
     assert!(live(app, name), "{title}: lit again");
+}
+
+/// Stars change the panel, not the edit. The reset on Favorites still
+/// acts on the original edit and participates in the same undo history;
+/// the last star taken off leaves Favorites open, empty.
+#[test]
+fn favorites_share_edits_and_history_but_starring_is_not_an_edit() {
+    use crate::panel::panels::{FAVORITES, go_to, with};
+    use crate::testing::{click_panel_tab, section_bounds, settle};
+    let mut edit = Edit::default();
+    edit.light.exposure = 0.5;
+    edit.grain.amount = 0.25;
+    let (app, state) = open_with(edit.clone());
+    // Favorites as a first start has it: empty and hidden.
+    crate::panel::panels::show(&app, &crate::settings::Settings::default());
+    let star = |section| {
+        settle(&app);
+        let (at, size) = section_bounds(&app, section, "Section::favorite-button");
+        click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        settle(&app);
+    };
+    let favorites = || with(|l| l.custom(FAVORITES).map(|t| t.sections.clone())).unwrap();
+    let before = steps(&state);
+    star("LightSection");
+    click_panel_tab(&app, "Effects");
+    star("GrainSection");
+    assert!(with(|l| l.tab_shown(FAVORITES)), "a star shows Favorites");
+    go_to(&app, FAVORITES);
+    assert_eq!(favorites(), ["light", "grain"]);
+    assert_eq!(steps(&state), before);
+    let mut reset = edit.clone();
+    reset.light = Default::default();
+    resets_through_the_window(&app, &state, "LightSection", "light", &reset);
+    star("LightSection");
+    star("GrainSection");
+    assert_eq!(app.get_panel_tab(), "Custom");
+    assert_eq!(app.get_custom_panel(), FAVORITES);
+    assert!(with(|l| l.tab_shown(FAVORITES)), "still on the strip");
+    assert!(favorites().is_empty());
+    assert_eq!(current(&state), edit);
 }
 
 /// LOOK's switch takes the look off the picture and keeps the table and

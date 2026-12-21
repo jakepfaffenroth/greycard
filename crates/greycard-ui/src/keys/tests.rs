@@ -584,6 +584,40 @@ fn w_arms_the_white_balance_pipette() {
     assert_eq!(app.get_picking(), "White");
 }
 
+/// On Favorites, W takes the pipette there when Favorites holds the
+/// white balance, and goes to Edit for it when it does not.
+#[test]
+fn w_stays_on_favorites_only_with_white_balance_pinned() {
+    use crate::panel::panels::FAVORITES;
+    let (app, _state, _worker) = develop_window();
+    for (section, stays) in [("white-balance", true), ("light", false)] {
+        let settings = crate::settings::Settings {
+            custom_tabs: vec![crate::panel::panels::CustomTab {
+                id: FAVORITES.into(),
+                name: String::new(),
+                icon: "star".into(),
+                sections: vec![section.to_string()],
+                key: String::new(),
+            }],
+            ..Default::default()
+        };
+        crate::panel::panels::show(&app, &settings);
+        crate::panel::panels::go_to(&app, FAVORITES);
+        app.set_right_hidden(true);
+        press(&app, "w");
+        assert!(!app.get_right_hidden());
+        if stays {
+            assert_eq!(app.get_panel_tab(), "Custom", "{section}");
+            assert_eq!(app.get_custom_panel(), FAVORITES);
+        } else {
+            assert_eq!(app.get_panel_tab(), "Develop", "{section}");
+        }
+        assert_eq!(app.get_picking(), "White");
+        press(&app, "w");
+        assert_eq!(app.get_picking(), "");
+    }
+}
+
 /// M opens the Masks panel and makes no mask. Shift+M starts a mask
 /// with a Radial in hand, and the next drag places it. Shift+M or a
 /// Linear before the drag changes the shape in hand rather than leave
@@ -3206,4 +3240,79 @@ fn a_held_pane_or_bar_key_toggles_once() {
     );
     hold(K::Tab.into());
     assert_eq!(panes(&app), before, "Tab put them back");
+}
+
+/// A custom tab given a key on the Settings sheet's Keys rows opens
+/// on it, as its button does, and its tip says it; a key something
+/// else has is turned down, the row saying what has it; Backspace
+/// takes the key off, and Reset to defaults does too.
+#[test]
+fn a_custom_tab_opens_on_the_key_it_was_given() {
+    let app = crate::testing::window(3);
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(3));
+    let settings = crate::settings::Settings {
+        custom_tabs: vec![crate::panel::panels::CustomTab {
+            id: "custom-1".into(),
+            name: "Mine".into(),
+            icon: "star".into(),
+            sections: vec!["light".to_string()],
+            key: String::new(),
+        }],
+        ..Default::default()
+    };
+    crate::panel::panels::show(&app, &settings);
+    app.invoke_select(0);
+    crate::testing::settle(&app);
+    let id = SharedString::from("tab:custom-1");
+    let bind = |text: SharedString| {
+        assert!(app.invoke_key_rebound(id.clone(), text, false, false, false, false));
+    };
+    let key = || {
+        crate::panel::panels::with(|l| {
+            l.custom
+                .iter()
+                .find(|t| t.id == "custom-1")
+                .map(|t| t.key.clone())
+        })
+        .expect("the tab")
+    };
+    let row = || {
+        app.get_key_bindings()
+            .iter()
+            .find(|r| r.id == id)
+            .expect("the tab's row on the Keys rows")
+    };
+    assert_eq!(row().does, "Mine");
+    assert_eq!(row().keys, no_chord());
+
+    // R is the crop's: turned down, and the row says so.
+    bind("r".into());
+    assert_eq!(key(), "");
+    assert!(!row().also.is_empty(), "the row says what has R");
+    assert!(with_map(|m| m.owner("K", false)).is_none(), "K is nobody's");
+    bind("k".into());
+    assert_eq!(key(), "K");
+    assert_eq!(row().keys, "K");
+    assert!(row().also.is_empty(), "the refusal is gone");
+    let tip = app
+        .get_develop_tools()
+        .iter()
+        .find(|t| t.id == "custom-1")
+        .map(|t| t.key.to_string());
+    assert_eq!(tip.as_deref(), Some("K"));
+
+    press(&app, "k");
+    assert_eq!(app.get_panel_tab(), "Custom");
+    assert_eq!(app.get_custom_panel(), "custom-1");
+    press(&app, "k");
+    assert!(
+        app.get_right_hidden(),
+        "its key again shuts it, as its button does"
+    );
+
+    bind(SharedString::from(Key::Backspace));
+    assert_eq!(key(), "");
+    bind("k".into());
+    app.invoke_keys_reset();
+    assert_eq!(key(), "");
 }

@@ -416,7 +416,14 @@ pub(crate) fn install(app: &App) {
     let weak = app.as_weak();
     app.on_section_moved(move |view, from, slot, next| {
         let Some(app) = weak.upgrade() else { return };
-        if from >= 0 && slot >= 0 && next >= 0 {
+        if from < 0 || slot < 0 || next < 0 {
+            return;
+        }
+        if view == "custom" {
+            // A custom tab's own order (`panel::panels`); its model
+            // holds only its sections, so `next` is `from + 1`.
+            crate::panel::panels::moved(&app, from as usize, slot as usize);
+        } else {
             moved(&app, &view, from as usize, slot as usize, next as usize);
         }
     });

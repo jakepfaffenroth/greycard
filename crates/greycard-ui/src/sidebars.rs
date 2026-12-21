@@ -112,21 +112,172 @@ pub(crate) const LIBRARY_TOOLS: &[Entry] = &[Entry {
 /// Entries pinned to the bottom of Develop's right tool strip.
 pub(crate) const DEVELOP_TOOL_FOOT: &[Entry] = LIBRARY_TOOLS;
 
-fn model(entries: &[Entry]) -> ModelRc<SidebarEntry> {
-    let mac = cfg!(target_os = "macos");
-    let rows: Vec<SidebarEntry> = entries
+/// The icons a custom tab may take (`panel::panels`), by the name
+/// the settings keep; the first is a new tab's.
+pub(crate) const CUSTOM_ICONS: &[(&str, &[u8])] = &[
+    ("layers", icon!("layers.svg")),
+    ("sliders", icon!("sliders-horizontal.svg")),
+    ("aperture", icon!("aperture.svg")),
+    ("sun", icon!("sun.svg")),
+    ("contrast", icon!("contrast.svg")),
+    ("palette", icon!("palette.svg")),
+    ("mountain", icon!("mountain.svg")),
+    ("user", icon!("user-round.svg")),
+    ("star", icon!("star.svg")),
+    ("heart", icon!("heart.svg")),
+    ("bookmark", icon!("bookmark.svg")),
+    ("camera", icon!("camera.svg")),
+];
+
+/// A custom tab's icon by its name; the first for a name not known.
+pub(crate) fn custom_icon(name: &str) -> slint::Image {
+    let svg = CUSTOM_ICONS
         .iter()
-        .map(|e| SidebarEntry {
-            id: e.id.into(),
-            name: (e.name)().into(),
-            key: match crate::keys::bound_now(e.action) {
-                k if k.is_empty() => Default::default(),
-                k => crate::keys::platform(&k, mac).into(),
-            },
-            icon: slint::Image::load_from_svg_data(e.icon).unwrap_or_default(),
+        .find(|(n, _)| *n == name)
+        .map_or(CUSTOM_ICONS[0].1, |(_, svg)| *svg);
+    slint::Image::load_from_svg_data(svg).unwrap_or_default()
+}
+
+fn row(e: &Entry) -> SidebarEntry {
+    let mac = cfg!(target_os = "macos");
+    SidebarEntry {
+        id: e.id.into(),
+        name: (e.name)().into(),
+        key: match crate::keys::bound_now(e.action) {
+            k if k.is_empty() => Default::default(),
+            k => crate::keys::platform(&k, mac).into(),
+        },
+        icon: slint::Image::load_from_svg_data(e.icon).unwrap_or_default(),
+    }
+}
+
+fn model(entries: &[Entry]) -> ModelRc<SidebarEntry> {
+    let rows: Vec<SidebarEntry> = entries.iter().map(row).collect();
+    ModelRc::new(VecModel::from(rows))
+}
+
+/// Develop's tool strip as the tabs are laid out (`panel::panels`):
+/// the built-ins on show, then the custom tabs; and its dots to match.
+pub(crate) fn show_develop_tools(app: &App) {
+    put_tools(app);
+    put_flags(app);
+    put_dots(app);
+}
+
+/// The strip's rows, and the Film tab's place among them.
+fn put_tools(app: &App) {
+    let rows = crate::panel::panels::develop_tool_rows(row);
+    let film_at = rows
+        .iter()
+        .position(|r| r.id == "film")
+        .and_then(|at| i32::try_from(at).ok())
+        .unwrap_or(-1);
+    app.set_develop_tools(ModelRc::new(VecModel::from(rows)));
+    app.set_develop_film_at(film_at);
+    let (split, hidden, open) =
+        crate::panel::panels::with(|l| (l.split(), l.hidden_count(), l.hidden_open));
+    app.set_develop_tool_split(i32::try_from(split).unwrap_or(i32::MAX));
+    app.set_develop_hidden_count(i32::try_from(hidden).unwrap_or(i32::MAX));
+    app.set_develop_hidden_open(open);
+}
+
+/// Which rows are hidden tabs, which fold away while the group is
+/// shut (and how many before each, for the strip's sums), and which
+/// stay out of the group when dropped on it.
+fn put_flags(app: &App) {
+    let (ghosts, folded, fixed) = crate::panel::panels::with(|l| {
+        let rows = l.rows();
+        let ghosts: Vec<bool> = rows.iter().map(|id| !l.tab_shown(id)).collect();
+        let folded: Vec<bool> = rows.iter().map(|id| l.folded(id)).collect();
+        let fixed: Vec<bool> = rows.iter().map(|id| l.fixed(id)).collect();
+        (ghosts, folded, fixed)
+    });
+    let before: Vec<i32> = folded
+        .iter()
+        .scan(0i32, |n, f| {
+            let was = *n;
+            *n += i32::from(*f);
+            Some(was)
         })
         .collect();
-    ModelRc::new(VecModel::from(rows))
+    put_list(
+        app,
+        App::get_develop_tool_ghosts,
+        App::set_develop_tool_ghosts,
+        ghosts,
+    );
+    put_list(
+        app,
+        App::get_develop_tool_folded,
+        App::set_develop_tool_folded,
+        folded,
+    );
+    put_list(
+        app,
+        App::get_develop_tool_fixed,
+        App::set_develop_tool_fixed,
+        fixed,
+    );
+    put_list(
+        app,
+        App::get_develop_tool_folded_before,
+        App::set_develop_tool_folded_before,
+        before,
+    );
+}
+
+/// A list property set only when it changed, so what it draws is not
+/// made again for nothing.
+fn put_list<T: Clone + PartialEq + 'static>(
+    app: &App,
+    get: fn(&App) -> ModelRc<T>,
+    set: fn(&App, ModelRc<T>),
+    list: Vec<T>,
+) {
+    use slint::Model;
+    if get(app).iter().ne(list.iter().cloned()) {
+        set(app, ModelRc::new(VecModel::from(list)));
+    }
+}
+
+thread_local! {
+    /// The last dots [`tool_dots`] gave, in [`DEVELOP_TOOLS`]' order.
+    static DOTS: std::cell::RefCell<Vec<bool>> = const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// The strip's dots from the built-ins' last ones and, for a custom
+/// tab, whether any of its sections holds a change.
+fn put_dots(app: &App) {
+    use slint::Model;
+    let built_in = DOTS.with(|d| d.borrow().clone());
+    if built_in.is_empty() {
+        if app.get_develop_tool_dots().row_count() > 0 {
+            app.set_develop_tool_dots(ModelRc::new(VecModel::from(Vec::<bool>::new())));
+        }
+        return;
+    }
+    let resets = app.get_section_resets();
+    // A hidden tab holding an edit no tab on show draws joins the strip,
+    // or leaves it once the edit is gone.
+    if crate::panel::panels::set_ghost_tabs(&built_in, &resets) {
+        crate::panel::panels::check_tab(app);
+    }
+    put_flags(app);
+    let dots: Vec<bool> = crate::panel::panels::with(|layout| {
+        layout
+            .rows()
+            .iter()
+            .map(|id| match DEVELOP_TOOLS.iter().position(|t| t.id == id) {
+                Some(at) => built_in.get(at).copied().unwrap_or(false),
+                None => layout
+                    .custom(id)
+                    .is_some_and(|t| crate::panel::panels::any_changed(&resets, &t.sections)),
+            })
+            .collect()
+    });
+    if app.get_develop_tool_dots().iter().ne(dots.iter().copied()) {
+        app.set_develop_tool_dots(ModelRc::new(VecModel::from(dots)));
+    }
 }
 
 /// Return which Develop tools have non-default edits, in [`DEVELOP_TOOLS`] order:
@@ -184,17 +335,15 @@ pub(crate) fn show_tool_dots(st: &crate::State, app: &App, edit: &greycard_edit:
         }
         None => Vec::new(),
     };
-    use slint::Model;
-    if app.get_develop_tool_dots().iter().ne(dots.iter().copied()) {
-        app.set_develop_tool_dots(ModelRc::new(VecModel::from(dots)));
-    }
+    DOTS.with(|d| *d.borrow_mut() = dots);
+    put_dots(app);
 }
 
 /// Populate the module and tool strip models on the window in the active language.
 pub(crate) fn show(app: &App) {
     app.set_module_entries(model(MODULES));
     app.set_module_foot(model(MODULE_FOOT));
-    app.set_develop_tools(model(DEVELOP_TOOLS));
+    show_develop_tools(app);
     app.set_develop_tool_foot(model(DEVELOP_TOOL_FOOT));
     app.set_library_tools(model(LIBRARY_TOOLS));
     app.set_view_keys(view_keys());

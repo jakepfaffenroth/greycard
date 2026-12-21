@@ -206,6 +206,9 @@ pub(crate) fn panel_curves(app: &App) -> Curves {
 pub(crate) fn curves_shown(app: &App) -> bool {
     let tab_has_it = match app.get_shown_tab().as_str() {
         "Develop" => true,
+        "Custom" => {
+            app.get_target() == 0 && crate::panel::panels::holds(&app.get_custom_panel(), "curves")
+        }
         "Masks" => app.get_target() > 0,
         _ => false,
     };

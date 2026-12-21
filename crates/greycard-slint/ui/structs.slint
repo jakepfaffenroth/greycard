@@ -777,3 +777,27 @@ export struct SectionAdd {
     key: string,
     enabled: bool,
 }
+
+/// A tab on the Settings sheet's Tabs category: one of Develop's
+/// built-in tabs or one made by hand. `custom` for a made one;
+/// `shown` whether it stands on the tool strip; `can-hide` a built-in
+/// tab that may be hidden; `can-edit` whether its sections can be
+/// listed and switched; `icon-name` a made tab's icon, by key.
+export struct TabRow {
+    id: string,
+    name: string,
+    icon: image,
+    custom: bool,
+    shown: bool,
+    can-hide: bool,
+    can-edit: bool,
+    icon-name: string,
+}
+
+/// A section listed under the tab being edited on the Tabs category,
+/// and whether it is on in that tab.
+export struct TabSectionRow {
+    id: string,
+    name: string,
+    on: bool,
+}
