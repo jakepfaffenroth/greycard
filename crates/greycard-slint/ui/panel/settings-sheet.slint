@@ -29,6 +29,7 @@
 // greycard keeps its files.
 import { Theme } from "../theme.slint";
 import { BindRow, CacheLine, ModelLine, TabRow, TabSectionRow } from "../structs.slint";
+import { Check } from "carry-list.slint";
 import { Toggle, PanelButton, Segmented, ScrollPane, Meter, Heading, Rule, IconChoice, TextField } from "../controls.slint";
 
 // The Language row's first choice, in the window's language: the Rust
@@ -1341,58 +1342,79 @@ export component SettingsSheet inherits Rectangle {
                                 }
                                 for row in root.tab-rows: VerticalLayout {
                                     spacing: Theme.space-1;
-                                    HorizontalLayout {
-                                        spacing: Theme.space-2;
-                                        VerticalLayout {
-                                            alignment: center;
-                                            Image {
-                                                accessible-role: none;
-                                                source: row.icon;
-                                                width: Theme.icon;
-                                                height: Theme.icon;
-                                                colorize: row.shown ? Theme.text-secondary : Theme.text-muted;
-                                            }
-                                        }
-                                        if row.custom: TextField {
-                                            text: row.name;
-                                            name: row.name;
-                                            edited(t) => { root.tab-typed(row.id, t); }
-                                            committed(t) => { root.tab-renamed(row.id, t); }
-                                        }
-                                        if !row.custom: Text {
-                                            accessible-role: none;
-                                            text: row.name;
-                                            horizontal-stretch: 1;
-                                            color: row.shown ? Theme.text : Theme.text-muted;
-                                            font-size: Theme.font-sm;
-                                            vertical-alignment: center;
-                                            overflow: elide;
-                                        }
-                                        if row.can-hide: Toggle {
-                                            width: 72px;
-                                            // Settings, Tabs: whether a built-in tab stands on the tool strip
-                                            label: @tr("Show");
-                                            follows: true;
-                                            checked: row.shown;
-                                            toggled => { root.tab-shown-changed(row.id, !row.shown); }
-                                        }
-                                        if row.can-edit: PanelButton {
-                                            // Settings, Tabs: lists a tab's sections to switch on or off
-                                            text: @tr("Sections");
-                                            side-padding: Theme.space-2;
-                                            primary: root.tab-editing == row.id;
+                                    // A tab's row: a click on it opens its sections under
+                                    // it, or puts them away, as a fold does. The name field,
+                                    // Show, and Remove take their own clicks.
+                                    tab-head := Rectangle {
+                                        height: Theme.input-height;
+                                        accessible-role: button;
+                                        accessible-label: row.name;
+                                        accessible-expandable: row.can-edit;
+                                        accessible-expanded: root.tab-editing == row.id;
+                                        accessible-action-default => { if (row.can-edit) { root.tab-edit(row.id); } }
+                                        tab-touch := TouchArea {
+                                            enabled: row.can-edit;
+                                            mouse-cursor: row.can-edit ? MouseCursor.pointer : MouseCursor.default;
                                             clicked => { root.tab-edit(row.id); }
                                         }
-                                        if row.custom: PanelButton {
-                                            // Settings, Tabs: takes a tab made by hand off the list
-                                            text: @tr("Remove");
-                                            side-padding: Theme.space-2;
-                                            destructive: true;
-                                            clicked => { root.tab-delete(row.id); }
+                                        HorizontalLayout {
+                                            spacing: Theme.space-2;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Image {
+                                                    accessible-role: none;
+                                                    // Down while open, right while shut.
+                                                    source: root.tab-editing == row.id ? @image-url("../icons/chevron-down.svg") : @image-url("../icons/chevron-right.svg");
+                                                    width: Theme.icon;
+                                                    height: Theme.icon;
+                                                    opacity: row.can-edit ? 1 : 0;
+                                                    colorize: tab-touch.has-hover ? Theme.text : Theme.text-secondary;
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Image {
+                                                    accessible-role: none;
+                                                    source: row.icon;
+                                                    width: Theme.icon;
+                                                    height: Theme.icon;
+                                                    colorize: row.shown ? Theme.text-secondary : Theme.text-muted;
+                                                }
+                                            }
+                                            if row.custom: TextField {
+                                                text: row.name;
+                                                name: row.name;
+                                                edited(t) => { root.tab-typed(row.id, t); }
+                                                committed(t) => { root.tab-renamed(row.id, t); }
+                                            }
+                                            if !row.custom: Text {
+                                                accessible-role: none;
+                                                text: row.name;
+                                                horizontal-stretch: 1;
+                                                color: row.shown ? Theme.text : Theme.text-muted;
+                                                font-size: Theme.font-sm;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            if row.can-hide: Toggle {
+                                                width: 72px;
+                                                // Settings, Tabs: whether a built-in tab stands on the tool strip
+                                                label: @tr("Show");
+                                                follows: true;
+                                                checked: row.shown;
+                                                toggled => { root.tab-shown-changed(row.id, !row.shown); }
+                                            }
+                                            if row.custom: PanelButton {
+                                                // Settings, Tabs: takes a tab made by hand off the list
+                                                text: @tr("Remove");
+                                                side-padding: Theme.space-2;
+                                                destructive: true;
+                                                clicked => { root.tab-delete(row.id); }
+                                            }
                                         }
                                     }
                                     if row.custom: HorizontalLayout {
-                                        padding-left: Theme.icon + Theme.space-2;
+                                        padding-left: 2 * (Theme.icon + Theme.space-2);
                                         spacing: Theme.space-2;
                                         icon-words := Text {
                                             accessible-role: none;
@@ -1413,14 +1435,22 @@ export component SettingsSheet inherits Rectangle {
                                         }
                                         Rectangle { horizontal-stretch: 1; }
                                     }
-                                    if root.tab-editing == row.id: VerticalLayout {
+                                    // The tab's sections, in columns that read down.
+                                    if root.tab-editing == row.id: HorizontalLayout {
                                         padding-left: Theme.icon + Theme.space-2;
-                                        spacing: Theme.space-1;
-                                        for section in root.tab-sections: Toggle {
-                                            label: section.name;
-                                            follows: true;
-                                            checked: section.on;
-                                            toggled => { root.tab-section-changed(row.id, section.id, !section.on); }
+                                        spacing: Theme.space-3;
+                                        for col in 3: VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: start;
+                                            for section in root.tab-sections: Check {
+                                                // Rows of other columns take no room here.
+                                                visible: section.col == col;
+                                                height: section.col == col ? 24px : 0px;
+                                                label: section.name;
+                                                a11y: section.name;
+                                                state: section.on ? 2 : 0;
+                                                toggled => { root.tab-section-changed(row.id, section.id, !section.on); }
+                                            }
                                         }
                                     }
                                 }

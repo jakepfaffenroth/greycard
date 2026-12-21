@@ -926,10 +926,24 @@ fn tab_row(layout: &Layout, id: &str) -> Option<TabRow> {
     })
 }
 
+/// How many columns Settings lists a tab's sections in.
+const COLUMNS: usize = 3;
+
 /// The sections tab `id` can hold and whether each is on: a custom
 /// tab's own first, in its order, then the rest; a built-in's own.
-/// None for a tab with no sections to choose.
+/// None for a tab with no sections to choose. Each row's `col` puts
+/// them in columns that read down, the last the shortest.
 fn section_rows(layout: &Layout, id: &str) -> Vec<TabSectionRow> {
+    let mut rows = listed_sections(layout, id);
+    let per = rows.len().div_ceil(COLUMNS).max(1);
+    for (i, row) in rows.iter_mut().enumerate() {
+        row.col = i32::try_from(i / per).unwrap_or(0);
+    }
+    rows
+}
+
+/// `section_rows` in one list, before the columns are given.
+fn listed_sections(layout: &Layout, id: &str) -> Vec<TabSectionRow> {
     if let Some(custom) = layout.custom(id) {
         let listed = custom
             .sections
@@ -945,6 +959,7 @@ fn section_rows(layout: &Layout, id: &str) -> Vec<TabSectionRow> {
                 id: s.id.into(),
                 name: (s.name)().into(),
                 on,
+                col: 0,
             })
             .collect()
     } else if let Some((_, view)) = HIDEABLE.iter().find(|(t, _)| *t == id) {
@@ -955,6 +970,7 @@ fn section_rows(layout: &Layout, id: &str) -> Vec<TabSectionRow> {
                 id: s.id.into(),
                 name: (s.name)().into(),
                 on: layout.section_shown(view, s.id),
+                col: 0,
             })
             .collect()
     } else {

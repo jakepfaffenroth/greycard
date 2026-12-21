@@ -1000,3 +1000,25 @@ fn a_section_in_a_hidden_favorites_is_in_no_tab_on_show() {
     assert!(!layout.section_ghost("develop", "light", true));
     assert!(!layout.tab_ghost("edit", true, &|s| s == "light"));
 }
+
+#[test]
+fn a_tabs_sections_are_listed_in_three_columns_read_down() {
+    let layout = with_custom(vec![tab("mine", &["grain", "light"])]);
+
+    let edit: Vec<i32> = section_rows(&layout, "edit")
+        .iter()
+        .map(|r| r.col)
+        .collect();
+    assert_eq!(edit, [[0; 6], [1; 6], [2; 6]].concat());
+
+    let mine = section_rows(&layout, "mine");
+    let per = mine.len().div_ceil(3);
+    assert_eq!(mine[0].id, "grain");
+    assert_eq!(mine[1].id, "light");
+    assert!(
+        mine.iter()
+            .enumerate()
+            .all(|(i, r)| r.col == i32::try_from(i / per).unwrap())
+    );
+    assert_eq!(mine.last().map(|r| r.col), Some(2));
+}
