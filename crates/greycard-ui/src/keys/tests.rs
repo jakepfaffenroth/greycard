@@ -2144,7 +2144,7 @@ fn a_text_box_keeps_the_keys_over_the_picture() {
     type_text(&app, "5");
     assert_eq!(app.get_texts_typed().title, "5");
     keys_back(&app, "the title");
-    click_on(&app, "MetaSection::keyword-field");
+    click_on(&app, "KeywordsSection::keyword-field");
     over_the_picture(&app);
     type_text(&app, "5");
     assert_eq!(app.get_keyword_text(), "5");

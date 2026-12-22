@@ -137,9 +137,10 @@ in a field of greycard's own that other apps do not read.
 
 ## Keywords, a title, and a place
 
-The **METADATA** section holds the frame's **Title**, **Caption**,
-**Keywords**, and place: **Sublocation**, **City**, **State/Province**,
-and **Country**. It lives in Library's right panel (**I**), beside the
+The **METADATA** section holds the frame's **Title**, **Caption**, and
+place: **Sublocation**, **City**, **State/Province**, and **Country**.
+The **KEYWORDS** section under it holds the frame's keywords. Each
+folds on its own. Both are in Library's right panel (**I**), beside the
 grid and under **VIEW** in the Loupe, and in Develop's
 **Info** tab at the bottom of the right tool strip. Info starts with the
 frame's card: its name, when it was taken (with an asterisk if you
@@ -151,9 +152,9 @@ you last left it, in all three places and the next time greycard
 starts.
 
 Type a title and press **Enter** or **Tab**, or click a frame, to keep it;
-**Esc** puts back what was there. In the Keywords field a comma or
-**Enter** ends a word, which goes on at once and shows as a chip under
-the field's label; the **x** on a chip takes it off. A slash puts a
+**Esc** puts back what was there. In **KEYWORDS** a comma or
+**Enter** ends a word, which goes on at once and shows as a chip over
+the field; the **x** on a chip takes it off. A slash puts a
 keyword under another: `Places/Scotland/Skye` is Skye under Scotland
 under Places. Type `\/` for a slash inside a word (`AC\/DC`) and `\\`
 for a backslash. As you type, words already in your library that
@@ -201,7 +202,7 @@ Library in.
 
 The panels are Library's, the same as beside the grid: the roots, the
 folders, and the collections on the left, and the scopes, the frame's
-card, **VIEW**, and **METADATA** on the right. **I**, or the **Info** icon at
+card, **VIEW**, **METADATA**, and **KEYWORDS** on the right. **I**, or the **Info** icon at
 the right edge, shows or hides the right panel. The first time you
 open the Loupe or Compare the right panel opens with it; after that it
 is one panel for the grid, the Loupe, and Compare, open or closed as

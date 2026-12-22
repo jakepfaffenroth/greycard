@@ -1,6 +1,6 @@
 //! The METADATA section's text fields (Title, Caption, and the
-//! location's Sublocation, City, State/Province, and Country) and its
-//! Keywords field: what the selection's frames say, shown, and what is
+//! location's Sublocation, City, State/Province, and Country) and the
+//! KEYWORDS section's field: what the selection's frames say, shown, and what is
 //! typed written over every frame chosen, by the culling keys' own path
 //! (`meta_on_selection`):
 //! the sidecar, the XMP beside it when those are written, the index's
@@ -40,7 +40,7 @@ use crate::{App, FrameMarks, FrameTexts, KeywordChip, Shared, State};
 /// How many completions the Keywords field offers at once.
 pub(crate) const OFFERED: usize = 8;
 
-/// The METADATA section's part of the window's state.
+/// The METADATA and KEYWORDS sections' part of the window's state.
 #[derive(Debug, Default)]
 pub(crate) struct Words {
     /// The frames the fields show, by key: the ones a text typed is
@@ -945,7 +945,7 @@ mod tests {
         assert_eq!(state.borrow().sidecars[0].meta.rating, 2);
         assert!(keywords_of(&state.borrow(), 0).is_empty());
 
-        let (at, size) = testing::by_id(&app, "MetaSection::keyword-field");
+        let (at, size) = testing::by_id(&app, "KeywordsSection::keyword-field");
         testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         type_text(&app, "sea");
         assert_eq!(app.get_keyword_text(), "sea");
@@ -999,20 +999,62 @@ mod tests {
         app.invoke_select(0);
         app.set_panel_tab("Info".into());
         testing::settle(&app);
-        testing::by_id(&app, "MetaSection::keyword-field");
+        testing::by_id(&app, "KeywordsSection::keyword-field");
         assert_eq!(testing::count_id(&app, "MetaSection::title-field"), 1);
         crate::panel::cull::enter_cull(&mut state.borrow_mut(), &app, 1);
         assert_eq!(app.get_panel_tab(), "Cull");
         // The Loupe's panel is Library's, open the first time.
         testing::settle(&app);
         assert!(!app.get_right_hidden());
-        testing::by_id(&app, "MetaSection::keyword-field");
-        assert_eq!(testing::count_id(&app, "MetaSection::keyword-field"), 1);
+        testing::by_id(&app, "KeywordsSection::keyword-field");
+        assert_eq!(testing::count_id(&app, "KeywordsSection::keyword-field"), 1);
         // Info beside the grid, open as the Loupe left it.
         app.set_grid_open(true);
         testing::settle(&app);
         // The panel's own are under the grid, and Library's right sidebar has the second.
-        assert_eq!(testing::count_id(&app, "MetaSection::keyword-field"), 2);
+        assert_eq!(testing::count_id(&app, "KeywordsSection::keyword-field"), 2);
+    }
+
+    /// KEYWORDS is a section of its own under METADATA: either folds
+    /// and leaves the other as it is, in Develop's Info tab and in the
+    /// Loupe's panel, and its fold is one the settings keep.
+    #[test]
+    fn keywords_and_metadata_fold_apart() {
+        let app = window(2);
+        app.window()
+            .set_size(slint::LogicalSize::new(1500.0, 1300.0));
+        let (state, _worker) = state_for(&app, folder(2));
+        app.invoke_select(0);
+        app.set_panel_tab("Info".into());
+        for place in ["Info", "Cull"] {
+            if place == "Cull" {
+                crate::panel::cull::enter_cull(&mut state.borrow_mut(), &app, 1);
+            }
+            assert_eq!(app.get_panel_tab(), place);
+            app.set_collapsed_metadata(false);
+            app.set_collapsed_keywords(false);
+            testing::settle(&app);
+            testing::settle(&app);
+            let (title, _) = testing::by_id(&app, "MetaSection::country-field");
+            let (words, _) = testing::by_id(&app, "KeywordsSection::keyword-field");
+            assert!(words.y > title.y, "{place}: KEYWORDS under METADATA");
+
+            app.set_collapsed_metadata(true);
+            testing::settle(&app);
+            testing::settle(&app);
+            assert!(!app.get_collapsed_keywords(), "{place}");
+            testing::by_id(&app, "KeywordsSection::keyword-field");
+
+            app.set_collapsed_metadata(false);
+            app.set_collapsed_keywords(true);
+            testing::settle(&app);
+            testing::settle(&app);
+            assert!(!app.get_collapsed_metadata(), "{place}");
+            testing::by_id(&app, "MetaSection::title-field");
+            let folds = crate::panel::edit::read_folds(&app);
+            assert!(folds.iter().any(|f| f == "keywords"), "{place}: {folds:?}");
+            assert!(!folds.iter().any(|f| f == "metadata"), "{place}: {folds:?}");
+        }
     }
 
     /// However many words are on a frame, the field under them keeps
@@ -1026,8 +1068,10 @@ mod tests {
         let (state, _worker) = state_for(&app, folder(2));
         app.invoke_select(0);
         app.set_panel_tab("Info".into());
-        app.set_collapsed_metadata(false);
-        let empty = testing::by_id(&app, "MetaSection::keyword-field").1.height;
+        app.set_collapsed_keywords(false);
+        let empty = testing::by_id(&app, "KeywordsSection::keyword-field")
+            .1
+            .height;
         assert!(empty > 10.0, "a line of its own: {empty}");
         let words: Vec<String> = (0..20)
             .map(|i| format!("{}{i}", ["harbor", "dusk", "fishing boats"][i % 3]))
@@ -1037,7 +1081,9 @@ mod tests {
         // The section's fold moves to its new height.
         testing::settle(&app);
         testing::settle(&app);
-        let full = testing::by_id(&app, "MetaSection::keyword-field").1.height;
+        let full = testing::by_id(&app, "KeywordsSection::keyword-field")
+            .1
+            .height;
         assert_eq!(full, empty, "on the Info tab");
         crate::panes::set_library_right_away(&app, false);
         app.set_grid_open(true);
@@ -1045,7 +1091,7 @@ mod tests {
         testing::settle(&app);
         use i_slint_backend_testing::ElementHandle;
         let heights: Vec<f32> =
-            ElementHandle::find_by_element_id(&app, "MetaSection::keyword-field")
+            ElementHandle::find_by_element_id(&app, "KeywordsSection::keyword-field")
                 .map(|e| e.size().height)
                 .collect();
         assert_eq!(
@@ -1122,29 +1168,29 @@ mod tests {
             // second built.
             crate::panes::set_library_right_away(&app, false);
             crate::panel::cull::enter_cull(&mut state.borrow_mut(), &app, 1);
-            testing::by_id(&app, "MetaSection::keyword-field");
+            testing::by_id(&app, "KeywordsSection::keyword-field");
             app.set_grid_open(true);
             testing::settle(&app);
             assert_eq!(
-                testing::count_id(&app, "MetaSection::keyword-field"),
+                testing::count_id(&app, "KeywordsSection::keyword-field"),
                 2,
                 "the panel's and the sidebar's"
             );
         } else {
             app.set_panel_tab("Info".into());
-            app.set_collapsed_metadata(false);
+            app.set_collapsed_keywords(false);
             testing::settle(&app);
             // Down to the panel's end, where the field is at the foot.
             app.set_panel_scroll(-100_000.0);
             testing::settle(&app);
         }
         let (at, size) = if grid {
-            let pane = ElementHandle::find_by_element_id(&app, "MetaSection::keyword-field")
+            let pane = ElementHandle::find_by_element_id(&app, "KeywordsSection::keyword-field")
                 .nth(1)
                 .expect("the pane's field");
             (pane.absolute_position(), pane.size())
         } else {
-            testing::by_id(&app, "MetaSection::keyword-field")
+            testing::by_id(&app, "KeywordsSection::keyword-field")
         };
         testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         let before = app.get_panel_scroll();
@@ -1153,7 +1199,7 @@ mod tests {
         testing::settle(&app);
         assert_eq!(app.get_keyword_completions().row_count(), 3);
         let lists: Vec<_> =
-            ElementHandle::find_by_element_id(&app, "MetaSection::keyword-list").collect();
+            ElementHandle::find_by_element_id(&app, "KeywordsSection::keyword-list").collect();
         assert_eq!(lists.len(), 1, "the list of the field with the keys");
         (
             app,
@@ -1164,7 +1210,7 @@ mod tests {
     }
 
     /// The completions open past the panel's foot when the field is the
-    /// last thing in it (METADATA is last on the Develop tab): the
+    /// last thing in it (KEYWORDS is last on the Info tab): the
     /// panel scrolls so that the whole list is in its view, and in the
     /// window, with the keys still in the field.
     #[test]
@@ -1231,7 +1277,7 @@ mod tests {
                 (element.absolute_position(), element.size())
             };
             let list = |step: &str| {
-                let (at, size) = bounds("MetaSection::keyword-list", step);
+                let (at, size) = bounds("KeywordsSection::keyword-list", step);
                 (at.y, size.height)
             };
             let (y, height) = list("opened");
@@ -1242,7 +1288,7 @@ mod tests {
             // Up, over the field, which takes no wheel: the list's top
             // just above the foot, less of it than the one row left
             // after the next key, and the field in view.
-            let (at, size) = bounds("MetaSection::keyword-field", "opened");
+            let (at, size) = bounds("KeywordsSection::keyword-field", "opened");
             assert!(
                 at.y >= view.absolute_position().y && at.y + size.height <= foot,
                 "{waited}: the field in view"
@@ -1303,10 +1349,10 @@ mod tests {
         ]);
         app.invoke_select(0);
         app.set_panel_tab("Info".into());
-        app.set_collapsed_metadata(false);
+        app.set_collapsed_keywords(false);
         app.set_panel_scroll(0.0);
         testing::settle(&app);
-        let (at, size) = testing::by_id(&app, "MetaSection::keyword-field");
+        let (at, size) = testing::by_id(&app, "KeywordsSection::keyword-field");
         testing::click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
         // Room made under it: the field near the head of the view.
         let before = app.get_panel_scroll() - 300.0;
@@ -1320,7 +1366,7 @@ mod tests {
         assert_eq!(app.get_panel_scroll(), before, "room below: no scroll");
         let list = i_slint_backend_testing::ElementHandle::find_by_element_id(
             &app,
-            "MetaSection::keyword-list",
+            "KeywordsSection::keyword-list",
         )
         .next()
         .unwrap();
@@ -1342,7 +1388,7 @@ mod tests {
         let (app, list, before, _keep) = keyword_list_open(true);
         let field = i_slint_backend_testing::ElementHandle::find_by_element_id(
             &app,
-            "MetaSection::keyword-field",
+            "KeywordsSection::keyword-field",
         )
         .nth(1)
         .expect("Library's right sidebar field");
@@ -1751,7 +1797,7 @@ mod tests {
         testing::remove_scratch(state, &dir);
     }
 
-    /// The METADATA section with every field filled, in the Charcoal
+    /// The METADATA and KEYWORDS sections with every field filled, in the Charcoal
     /// and the Light themes, cut from the window as drawn, into
     /// `GREYCARD_METADATA_CAPTURES` (a folder): one picture a theme. Run
     /// with that set and `--ignored`.
@@ -1782,7 +1828,7 @@ mod tests {
             testing::settle(&app);
             testing::settle(&app);
             let (top, _) = testing::by_id(&app, "MetaSection::title-field");
-            let (last, size) = testing::by_id(&app, "MetaSection::country-field");
+            let (last, size) = testing::by_id(&app, "KeywordsSection::keyword-field");
             let s = app.window().take_snapshot().expect("a drawing backend");
             let img =
                 image::RgbaImage::from_raw(s.width(), s.height(), s.as_bytes().to_vec()).unwrap();

@@ -260,6 +260,7 @@ fn survey(app: &App) -> Survey {
 /// them all at once: a walk sees only what is drawn in view.
 fn open_every_section(app: &App) {
     app.set_collapsed_metadata(false);
+    app.set_collapsed_keywords(false);
     app.set_collapsed_collections(false);
     app.set_collapsed_folders(false);
     app.set_collapsed_folders_library(false);

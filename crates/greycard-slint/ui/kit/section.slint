@@ -202,7 +202,7 @@ export component Section inherits VerticalLayout {
     // One of the panel's sections, which fold for each other under
     // `Folds`, while the panel is on screen; a pane's or a list's do
     // not. The grid covers the panel without unmaking it, and a pane's
-    // section sharing a fold with one of the panel's (METADATA's)
+    // section sharing a fold with one of the panel's (METADATA's, KEYWORDS's)
     // must not fold the panel behind it.
     in property <bool> one-of-panel: false;
     property <int> fold-number: 0;

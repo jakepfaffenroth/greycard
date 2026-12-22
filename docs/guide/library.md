@@ -448,7 +448,7 @@ or **HEIF** where greycard can open one, from the file's name), **Style** (the c
 greycard remembers the columns you chose.
 
 The columns fill in once greycard has indexed the folder. Keywords are
-added in the **METADATA** section (see
+added in the **KEYWORDS** section (see
 [Keywords and a title](culling.md#keywords-a-title-and-a-place)) or brought
 in with a Lightroom catalog or an XMP.
 
