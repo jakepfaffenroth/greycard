@@ -33,9 +33,7 @@
 //! a set is a slash path, opens and shuts by its triangle, and which
 //! are open is kept in the settings. Its menu makes a collection or a
 //! set in it, renames it, and deletes it, its contents moving up a
-//! level; a collection dragged onto a set takes it as its set. The
-//! header's button draws them as a flat list instead, each row with
-//! its set before its name, as kept in the settings.
+//! level; a collection dragged onto a set takes it as its set.
 
 use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
@@ -72,9 +70,6 @@ pub(crate) struct Held {
     /// The sets open in the tree, by path: the settings'
     /// `collection_sets_open`.
     pub(crate) open: BTreeSet<String>,
-    /// Drawn as a flat list rather than the tree: the settings'
-    /// `collections_as_list`.
-    pub(crate) as_list: bool,
     /// The few the frame menu names, replaced only when they change: a
     /// model made afresh rebuilds the menu's items under a menu that is
     /// up.
@@ -305,12 +300,7 @@ pub(crate) fn show(st: &State, app: &App) {
     // In place, as the roots' rows (`roots::show`): rows made again
     // leave the list empty for a frame, and all under it jumps.
     let held = &st.views.collections_held;
-    let lines = if held.as_list {
-        list_of(&chips)
-    } else {
-        lines_of(store, &held.open, &chips)
-    };
-    app.set_collections_as_list(held.as_list);
+    let lines = lines_of(store, &held.open, &chips);
     crate::panel::startup::sync_rows(&held.lines, lines);
     crate::panel::startup::sync_rows(&held.rows, chips);
     let (places, more) = menu_places(&store.list, &store.recent);
@@ -384,12 +374,6 @@ fn lines_of(
         .collect()
 }
 
-/// The flat list's rows: every collection at the top, in the store's
-/// order, its set drawn before its name; no sets.
-fn list_of(chips: &[CollectionChip]) -> Vec<CollectionLine> {
-    chips.iter().map(|c| item(c, 0)).collect()
-}
-
 /// A collection's row, `depth` sets in, with its own path: what a
 /// collection made inside it is typed under.
 fn item(chip: &CollectionChip, depth: usize) -> CollectionLine {
@@ -404,19 +388,6 @@ fn item(chip: &CollectionChip, depth: usize) -> CollectionLine {
         children: false,
         chip,
     }
-}
-
-/// The header's button: the tree drawn as a list, or back.
-fn as_list_toggled(st: &mut State, app: &App) {
-    let held = &mut st.views.collections_held;
-    held.as_list = !held.as_list;
-    let as_list = held.as_list;
-    tracing::info!(
-        "collections drawn as a {}",
-        if as_list { "list" } else { "tree" }
-    );
-    crate::panel::prefs::keep(st, |s| s.collections_as_list = as_list);
-    show(st, app);
 }
 
 /// The set `path` and every set it is in opened, and kept so.
@@ -1490,14 +1461,6 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         app.on_collection_set_toggled(move |path| {
             if let Some(app) = app_weak.upgrade() {
                 set_toggled(&mut state.borrow_mut(), &app, &path);
-            }
-        });
-    }
-    {
-        let (state, app_weak) = (state.clone(), app.as_weak());
-        app.on_collections_as_list_toggled(move || {
-            if let Some(app) = app_weak.upgrade() {
-                as_list_toggled(&mut state.borrow_mut(), &app);
             }
         });
     }

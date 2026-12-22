@@ -15,10 +15,7 @@
 // row: a click opens it, its triangle folds it, and a right-click gives
 // the collection's menu, which can make a collection inside it. A
 // collection dragged onto a set goes into it; onto a row at the top
-// level, or past the list, out of every set. The header's button draws
-// the same rows as a flat list instead, each collection's set muted
-// before its name and no set rows; a drag onto a row there goes into
-// that row's set.
+// level, or past the list, out of every set.
 
 import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
@@ -28,8 +25,6 @@ import { CollectionLine } from "../structs.slint";
 component CollectionRow inherits Rectangle {
     in property <CollectionLine> line;
     in property <bool> ctrl-click-menu;
-    /// In the flat list: the set drawn before the name.
-    in property <bool> flat;
     /// Lit as where a collection dragged now would go.
     in property <bool> target;
     callback clicked();
@@ -162,15 +157,6 @@ component CollectionRow inherits Rectangle {
                 height: 12px;
                 y: (parent.height - self.height) / 2;
             }
-            if root.flat && root.line.chip.set != "": Text {
-                text: root.line.chip.set + " /";
-                color: Theme.text-muted;
-                font-size: Theme.font-xs;
-                vertical-alignment: center;
-                overflow: elide;
-                horizontal-stretch: 0;
-                max-width: 120px;
-            }
             Text {
                 text: root.line.chip.name;
                 color: root.line.chip.on || ta.has-hover ? Theme.text : Theme.text-secondary;
@@ -211,12 +197,7 @@ export component CollectionsSection inherits Section {
         if (k == "set") { root.set-new(""); } else { root.add(); }
     }
     /// The tree's rows, as drawn: sets shut leave out what is in them.
-    /// Or the flat list's, every collection at the top.
     in property <[CollectionLine]> lines;
-    /// Drawn as the flat list rather than the tree.
-    in property <bool> as-list;
-    /// The header's button: the tree drawn as the list, or back.
-    callback as-list-toggled();
     in property <bool> ctrl-click-menu;
     in-out property <bool> collapsed-collections;
     /// A collection chosen, by its id.
@@ -287,12 +268,6 @@ export component CollectionsSection inherits Section {
     collapsed <=> root.collapsed-collections;
     shares: true;
     body-spacing: Theme.space-1;
-    // The way it would be drawn next, as the header's command.
-    // The collections' header command: draw them as a tree of sets again
-    action: root.as-list ? @tr("Show as tree")
-        // The collections' header command: draw them as one flat list, each with its set
-        : @tr("Show as list");
-    action-clicked => { root.focus-keys(); root.as-list-toggled(); }
 
     function open-menu(l: CollectionLine, x: length, y: length) {
         root.focus-keys();
@@ -473,7 +448,6 @@ export component CollectionsSection inherits Section {
                         // the set's path.
                         accessible-id: l.is-set ? "set:" + l.path : l.chip.id;
                         line: l;
-                        flat: root.as-list;
                         ctrl-click-menu: root.ctrl-click-menu;
                         target: (root.dragging && l.is-set && l.path == root.drop-set)
                             || i == root.frame-drop;
