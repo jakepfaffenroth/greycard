@@ -70,6 +70,7 @@ mod pane;
 #[cfg(test)]
 pub(crate) mod tests;
 mod view;
+mod volumes;
 mod watcher;
 
 #[cfg(test)]
@@ -93,6 +94,7 @@ pub(crate) use self::{
         On, loading_done, loading_words, open_listing, open_nothing, open_view, open_view_on,
         read_view_now, refresh_view,
     },
+    volumes::listen,
     watcher::{came_back, poll_every, restart_poll, start, watch_again},
 };
 use crate::worker::Worker;
@@ -142,6 +144,9 @@ pub(crate) struct Library {
     /// The number of the watcher asked for last: one built for roots
     /// that have changed since is dropped when it lands.
     pub(crate) watch_token: u64,
+    /// The number of the last volume mounted or unmounted
+    /// ([`volumes::looked`]).
+    pub(crate) volume_token: u64,
     /// Roots added this session whose second walk waits for the watcher
     /// over them to be up ([`watcher::watch_then_walk`]).
     pub(crate) walk_after_watch: Vec<PathBuf>,

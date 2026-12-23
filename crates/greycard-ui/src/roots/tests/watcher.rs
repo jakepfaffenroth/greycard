@@ -1458,3 +1458,69 @@ fn a_launch_walk_stopped_for_an_add_goes_with_its_root() {
     assert!(seen.len() < 120, "the stopped walk went on: {}", seen.len());
     assert!(!landed.contains(&gone), "{landed:?}");
 }
+
+/// A window on a root in each of two drives, `Photos` and `Photos 1`,
+/// both online.
+fn two_drives(what: &str) -> (crate::testing::Scratch, App, Rc<Shared>, Rc<Worker>) {
+    let dir = scratch(what);
+    let roots = ["Photos", "Photos 1"].map(|d| dir.join(d).join("raw"));
+    for root in &roots {
+        std::fs::create_dir_all(root).unwrap();
+    }
+    let (app, state, worker) = watched_window(&dir, &roots);
+    (dir, app, state, worker)
+}
+
+/// Issue 877: a root whose drive is away comes back when a volume is
+/// mounted and it answers, watched and walked, and not before.
+#[test]
+fn a_drive_mounted_brings_its_root_back() {
+    use crate::roots::volumes::{looked, told};
+    let (dir, app, state, worker) = two_drives("volume-mounted");
+    let root = dir.join("Photos").join("raw");
+    state.borrow_mut().views.library.offline = [root.clone()].into();
+    let (token, away) = told(&state, &app, &worker, None);
+    assert_eq!(away, std::slice::from_ref(&root));
+    looked(&state, &app, &worker, token, &HashSet::new());
+    assert!(state.borrow().views.library.offline.contains(&root));
+    assert!(builds().is_empty());
+
+    looked(&state, &app, &worker, token, &[root.clone()].into());
+    assert!(state.borrow().views.library.offline.is_empty());
+    assert_eq!(state.borrow().views.library.back_after_watch[0].0, root);
+    let plan = builds().pop().expect("the watcher built again");
+    assert!(build_in_place(&mut state.borrow_mut(), plan));
+    assert!(watched(&state.borrow()).contains(&root));
+    leave(&state, &dir);
+}
+
+/// A drive unmounted takes its own roots offline, not those of one whose
+/// name starts the same. A look from before it went does not bring them
+/// back; the look it asks for in its place still brings back the other.
+#[test]
+fn a_drive_unmounted_takes_its_roots_offline() {
+    use crate::roots::volumes::{looked, told};
+    let (dir, app, state, worker) = two_drives("volume-unmounted");
+    let [one, two] = ["Photos", "Photos 1"].map(|d| dir.join(d).join("raw"));
+    let offline = || state.borrow().views.library.offline.clone();
+    let (_, away) = told(&state, &app, &worker, Some(&dir.join("Photos")));
+    assert!(away.is_empty());
+    assert_eq!(offline(), [one.clone()].into());
+
+    state.borrow_mut().views.library.offline = [one.clone(), two.clone()].into();
+    let (before, _) = told(&state, &app, &worker, None);
+    let (after, away) = told(&state, &app, &worker, Some(&dir.join("Photos")));
+    assert_eq!(away, std::slice::from_ref(&two));
+    looked(
+        &state,
+        &app,
+        &worker,
+        before,
+        &[one.clone(), two.clone()].into(),
+    );
+    assert_eq!(offline().len(), 2, "an earlier look, dropped");
+    looked(&state, &app, &worker, after, &[two].into());
+    assert_eq!(offline(), [one].into());
+    builds();
+    leave(&state, &dir);
+}

@@ -359,6 +359,9 @@ dimmed and says "offline" in place of the count. You can still:
 Developing or exporting a frame needs the raw itself, so wait until
 the drive is back.
 
+On a Mac, the root comes back by itself when you plug the drive in. On
+Linux and Windows, click the root, or wait for the next rescan.
+
 ## The filter
 
 The filter narrows what the grid and the filmstrip show. It sits in

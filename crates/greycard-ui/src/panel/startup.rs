@@ -1131,6 +1131,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     // After the open folder's own pass is asked for,
                     // so that one goes first.
                     crate::roots::start(&mut st, &app);
+                    if !st.window.batch {
+                        crate::roots::listen(&app);
+                    }
                 }
                 Err(e) => {
                     tracing::warn!("no library index: the indexer did not start: {e}");
