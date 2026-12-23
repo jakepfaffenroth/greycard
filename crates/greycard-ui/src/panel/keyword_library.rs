@@ -1287,7 +1287,13 @@ fn land(st: &mut State, app: &App) {
         crate::panel::browser::rename_keyword(st, app, &in_hand, &r.from, &r.to);
     }
     let said = said(&r.from, &r.to, done);
-    tracing::info!("keywords: {said}");
+    // The counts alone: a keyword can be someone's name.
+    tracing::info!(
+        "keywords: a rename changed {} frames, {} offline, {} failed",
+        done.changed,
+        done.offline,
+        done.failed
+    );
     app.set_status(said.into());
     show(st, app);
 }
