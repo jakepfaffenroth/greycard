@@ -11,7 +11,7 @@ use super::{
 use crate::panel::browser::{open_loaded, rebuild_browser};
 use crate::rows::Held;
 use crate::worker::Worker;
-use crate::{App, Shared, rows, tr};
+use crate::{App, Shared, State, rows, tr};
 
 /// A read done, on the window's thread: what it saw of the roots and
 /// the folders kept, and the list opened or merged. Nothing here asks
@@ -148,31 +148,8 @@ pub(super) fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, found: Fo
             crate::panel::archive::rejects::heard_over(&mut st, app, offline);
             crate::sync::heard_over(&mut st, app, offline);
         }
-        if let Some(offline) = offline
-            && st.views.library.offline != offline
-        {
-            // The tiles' dimming follows, and a root back online has
-            // its frames' pictures asked for again.
-            let was = std::mem::replace(&mut st.views.library.offline, offline);
-            let now = st.views.library.offline.clone();
-            rows::roots_changed(&mut st, worker, &was, &now);
-            // The frame on screen follows to the archive's copy when
-            // its own root went (§233).
-            crate::sync::follow_offline(&mut st, app);
-            dimmed = true;
-            show(&st, app);
-            // Back: watched or on the timer as what it is on now, and
-            // walked, for what changed while it was away.
-            let back: Vec<PathBuf> = st
-                .views
-                .library
-                .roots
-                .list()
-                .iter()
-                .filter(|r| was.contains(*r) && !now.contains(*r))
-                .cloned()
-                .collect();
-            super::came_back(&mut st, app, &back, true);
+        if let Some(offline) = offline {
+            dimmed = take_offline(&mut st, app, worker, offline);
         }
     }
     match purpose {
@@ -326,6 +303,41 @@ pub(super) fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, found: Fo
             }
         }
     }
+}
+
+/// The roots that are offline, as a look has just found them, put in
+/// place of those the window held. True when they changed: the browser's
+/// tiles are the caller's to build again.
+pub(super) fn take_offline(
+    st: &mut State,
+    app: &App,
+    worker: &Worker,
+    now: HashSet<PathBuf>,
+) -> bool {
+    if st.views.library.offline == now {
+        return false;
+    }
+    // The tiles' dimming follows, and a root back online has its
+    // frames' pictures asked for again.
+    let was = std::mem::replace(&mut st.views.library.offline, now.clone());
+    rows::roots_changed(st, worker, &was, &now);
+    // The frame on screen follows to the archive's copy when its own
+    // root went (§233).
+    crate::sync::follow_offline(st, app);
+    show(st, app);
+    // Back: watched or on the timer as what it is on now, and walked,
+    // for what changed while it was away.
+    let back: Vec<PathBuf> = st
+        .views
+        .library
+        .roots
+        .list()
+        .iter()
+        .filter(|r| was.contains(*r) && !now.contains(*r))
+        .cloned()
+        .collect();
+    super::came_back(st, app, &back, true);
+    true
 }
 
 /// An empty view taken: nothing indexed yet, most likely, or nothing
