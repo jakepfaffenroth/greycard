@@ -39,6 +39,15 @@ pub const RECENT: usize = 9;
 /// name there is comes to a few megabytes.
 const MOST: u64 = 32 * 1024 * 1024;
 
+/// The most a list's lines may come to with every parent's name
+/// counted again in each, as a [`Tree`] holds them. A short file can
+/// ask for far more than its own length: one long line, and many under
+/// it. A list of half a million places comes to a third of this.
+const MOST_HELD: usize = 256 * 1024 * 1024;
+
+/// The most levels a list may have.
+const DEEPEST: usize = 64;
+
 /// A keyword's place in a tree: its parts, each in the case two
 /// keywords are compared in, so the map's order is the tree's, every
 /// parent just before what is under it.
@@ -166,19 +175,20 @@ impl Tree {
 
     /// A list's text read: our own, whose every line is a keyword as it
     /// stands.
-    pub fn read(text: &str) -> Tree {
+    pub fn read(text: &str) -> std::io::Result<Tree> {
         Tree::read_lines(text, false)
     }
 
     /// Another editor's list read. Lightroom puts a keyword it leaves
     /// out of exports in `[ ]`, which is taken without them, and a
     /// keyword's synonyms under it in `{ }`, which are passed over.
-    pub fn read_export(text: &str) -> Tree {
+    pub fn read_export(text: &str) -> std::io::Result<Tree> {
         Tree::read_lines(text, true)
     }
 
-    fn read_lines(text: &str, marks: bool) -> Tree {
+    fn read_lines(text: &str, marks: bool) -> std::io::Result<Tree> {
         let mut tree = Tree::default();
+        let mut held = 0;
         let mut above: Vec<String> = Vec::new();
         for line in text.trim_start_matches('\u{feff}').lines() {
             let level = line.chars().take_while(|&c| c == '\t').count();
@@ -198,9 +208,19 @@ impl Tree {
             // the last.
             above.truncate(level);
             above.push(name.to_string());
+            if above.len() > DEEPEST {
+                return Err(invalid("too many levels for a keyword list"));
+            }
+            held += above
+                .iter()
+                .map(|part| part.len() + size_of::<String>())
+                .sum::<usize>();
+            if held > MOST_HELD {
+                return Err(invalid("too much for a keyword list"));
+            }
             tree.add_parts(&above);
         }
-        tree
+        Ok(tree)
     }
 }
 
@@ -389,11 +409,15 @@ fn text_of(path: &Path) -> std::io::Result<String> {
 
 /// Library `name` read from `dir`.
 pub fn load(dir: &Path, name: &str) -> std::io::Result<Tree> {
-    Ok(Tree::read(&text_of(&file(dir, name)?)?))
+    Tree::read(&text_of(&file(dir, name)?)?)
 }
 
 /// Library `name` written to `dir`, over the one there.
 pub fn save(dir: &Path, name: &str, tree: &Tree) -> std::io::Result<()> {
+    // What [`load`] would refuse is not written over what it reads.
+    if tree.nodes.keys().any(|at| at.len() > DEEPEST) {
+        return Err(invalid("too many levels for a keyword list"));
+    }
     write_atomic(&file(dir, name)?, &tree.text())
 }
 
@@ -404,7 +428,7 @@ pub fn delete(dir: &Path, name: &str) -> std::io::Result<()> {
 
 /// Another editor's keyword list, or one exported here.
 pub fn import(path: &Path) -> std::io::Result<Tree> {
-    Ok(Tree::read_export(&text_of(path)?))
+    Tree::read_export(&text_of(path)?)
 }
 
 /// `tree` as a keyword list at `path`, for another editor.
@@ -521,7 +545,7 @@ mod tests {
             "[draft]",
             "{x}",
         ]);
-        assert_eq!(Tree::read(&tree.text()), tree);
+        assert_eq!(Tree::read(&tree.text()).unwrap(), tree);
         assert!(
             tree.text()
                 .contains("Places\n\tNorway\n\tScotland\n\t\tSkye\n")
@@ -531,7 +555,7 @@ mod tests {
     #[test]
     fn a_lightroom_list_is_read_without_its_marks_and_synonyms() {
         let text = "\u{feff}[PLACES]\r\n\tScotland\r\n\t\t{Alba}\r\n\t\tSkye\r\n\r\nBirds\r\n";
-        let tree = Tree::read_export(text);
+        let tree = Tree::read_export(text).unwrap();
         assert_eq!(
             paths(&tree),
             ["Birds", "PLACES", "PLACES/Scotland", "PLACES/Scotland/Skye"]
@@ -540,8 +564,29 @@ mod tests {
 
     #[test]
     fn a_line_too_far_in_goes_under_the_last_one() {
-        let tree = Tree::read("A\n\t\t\tB\n\tC\n");
+        let tree = Tree::read("A\n\t\t\tB\n\tC\n").unwrap();
         assert_eq!(paths(&tree), ["A", "A/B", "A/C"]);
+    }
+
+    /// A short file whose tree would not be: one long name with many
+    /// under it, or level under level. Neither is read, and a library
+    /// that would not read back is not written.
+    #[test]
+    fn a_list_that_would_grow_out_of_hand_is_refused() {
+        let long = format!("{}\n{}", "a".repeat(1024 * 1024), "\tb\n".repeat(300));
+        assert!(Tree::read(&long).is_err());
+        assert!(Tree::read_export(&long).is_err());
+        let levels =
+            |n: usize| -> String { (0..n).map(|i| format!("{}a\n", "\t".repeat(i))).collect() };
+        assert_eq!(Tree::read(&levels(DEEPEST)).unwrap().len(), DEEPEST);
+        assert!(Tree::read(&levels(DEEPEST + 1)).is_err());
+
+        let scratch = scratch("keywords-too-deep");
+        let tree = Tree::of(["a"]);
+        save(&scratch, "x", &tree).unwrap();
+        let deep = Tree::of([vec!["a"; DEEPEST + 1].join("/")]);
+        assert!(save(&scratch, "x", &deep).is_err());
+        assert_eq!(load(&scratch, "x").unwrap(), tree);
     }
 
     #[test]
