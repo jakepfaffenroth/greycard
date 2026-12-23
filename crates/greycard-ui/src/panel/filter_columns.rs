@@ -39,9 +39,11 @@ pub(crate) fn columns_from(fields: &[String]) -> Vec<Facet> {
 pub(crate) fn column(st: &State, facet: Facet, rows: &[FacetRow], total: usize) -> FacetRow {
     let code = filter::facet_slot(facet) as i32;
     let mut chips: Vec<FacetChip> = Vec::new();
-    let tree = facet == Facet::Date;
-    if tree {
+    let date = facet == Facet::Date;
+    if date {
         chips.extend(date_chips(st));
+    } else if facet == Facet::Keyword {
+        chips.extend(keyword_chips(st));
     } else if filter::ranged(facet).is_some() {
         chips.extend(ranged_chips(st, facet));
     } else if let Some(row) = rows.iter().find(|r| r.code == code) {
@@ -49,13 +51,13 @@ pub(crate) fn column(st: &State, facet: Facet, rows: &[FacetRow], total: usize) 
     }
     // A pick or a value held out that no frame left holds is still
     // shown, at 0, since a click on it is how it is undone.
-    if tree || filter::ranged(facet).is_some() {
+    if date || filter::ranged(facet).is_some() {
         let chosen = st.views.filter.chosen(facet);
         let held_out = st.views.filter.held_out(facet);
         let mut added = false;
         for value in chosen.iter().chain(held_out) {
             if !chips.iter().any(|c| c.key.as_str() == value.as_str()) {
-                let text = if tree {
+                let text = if date {
                     match value.len() {
                         7 => month_name(value),
                         10 => day_words(value),
@@ -84,6 +86,8 @@ pub(crate) fn column(st: &State, facet: Facet, rows: &[FacetRow], total: usize) 
         }
     }
     let any = chips.iter().any(|c| c.on || c.out);
+    // Keywords with none under another are a plain list.
+    let tree = date || chips.iter().any(|c| c.expandable);
     chips.insert(
         0,
         FacetChip {
@@ -171,6 +175,65 @@ fn date_chips(st: &State) -> Vec<FacetChip> {
         }
     }
     chips
+}
+
+/// The Keyword column's rows: each keyword and each parent of one, a
+/// parent's count the frames with it or anything under it, which is
+/// what a click on it shows. What is under a parent is listed while the
+/// parent is open, by its triangle or for a pick under it. Of more rows
+/// than [`crate::library::CHIPS_A_FACET`] the most used are listed, and
+/// every pick.
+fn keyword_chips(st: &State) -> Vec<FacetChip> {
+    use greycard_library::keywords::{At, at};
+    let picks = |values: &[String]| values.iter().map(|v| at(v)).collect::<Vec<At>>();
+    let chosen = picks(st.views.filter.chosen(Facet::Keyword));
+    let held_out = picks(st.views.filter.held_out(Facet::Keyword));
+    let picked_under = |place: &At| {
+        (chosen.iter().chain(&held_out)).any(|p| p.len() > place.len() && p.starts_with(place))
+    };
+    let places = crate::panel::keyword_library::left(st);
+    let mut rows: Vec<(At, FacetChip)> = Vec::new();
+    let mut shut: Option<&At> = None;
+    for (i, place) in places.iter().enumerate() {
+        if shut.is_some_and(|above| place.at.starts_with(above)) {
+            continue;
+        }
+        shut = None;
+        let key = greycard_edit::meta::join_parts(&place.at);
+        let expandable = (places.get(i + 1)).is_some_and(|next| next.at.starts_with(&place.at));
+        let expanded =
+            expandable && (st.views.keyword_open.contains(&key) || picked_under(&place.at));
+        if expandable && !expanded {
+            shut = Some(&place.at);
+        }
+        rows.push((
+            place.at.clone(),
+            FacetChip {
+                text: place.name.as_str().into(),
+                key: key.into(),
+                count: place.count as i32,
+                on: chosen.contains(&place.at),
+                out: held_out.contains(&place.at),
+                depth: place.at.len() as i32 - 1,
+                expandable,
+                expanded,
+            },
+        ));
+    }
+    let most = crate::library::CHIPS_A_FACET;
+    if rows.len() > most {
+        // A parent counts no fewer than what is under it and comes
+        // before it, so the first of a stable sort never lack one.
+        let mut by_count: Vec<usize> = (0..rows.len()).collect();
+        by_count.sort_by_key(|&i| std::cmp::Reverse(rows[i].1.count));
+        let mut keep = vec![false; rows.len()];
+        by_count[..most].iter().for_each(|&i| keep[i] = true);
+        let mut keep = keep.into_iter();
+        rows.retain(|(place, chip)| {
+            keep.next().unwrap_or(true) || chip.on || chip.out || picked_under(place)
+        });
+    }
+    rows.into_iter().map(|(_, chip)| chip).collect()
 }
 
 /// "April" for "2026-04".
@@ -544,16 +607,22 @@ fn keep_columns(st: &State) {
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>) {
-    // A nested row (the Date's year or month) opened or shut.
+    // A nested row (the Date's year or month, a keyword's parent)
+    // opened or shut.
     {
         let (state, weak) = (state.clone(), app.as_weak());
         app.global::<FilterState>()
-            .on_value_expanded(move |_code, key| {
+            .on_value_expanded(move |code, key| {
                 let Some(app) = weak.upgrade() else { return };
                 let mut st = state.borrow_mut();
                 let key = key.to_string();
-                if !st.views.date_open.remove(&key) {
-                    st.views.date_open.insert(key);
+                let open = if code == filter::facet_slot(Facet::Keyword) as i32 {
+                    &mut st.views.keyword_open
+                } else {
+                    &mut st.views.date_open
+                };
+                if !open.remove(&key) {
+                    open.insert(key);
                 }
                 reshow(&st, &app);
             });

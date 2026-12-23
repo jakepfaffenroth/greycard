@@ -137,10 +137,12 @@ in a field of greycard's own that other apps do not read.
 
 ## Keywords, a title, and a place
 
-The **METADATA** section holds the frame's **Title**, **Caption**,
-**Keywords**, and place: **Sublocation**, **City**, **State/Province**,
-and **Country**. It lives in Library's right panel (**I**), beside the
-grid and under **VIEW** in the Loupe, and in Develop's
+The **METADATA** section holds the frame's **Title**, **Caption**, and
+place: **Sublocation**, **City**, **State/Province**, and **Country**.
+The **KEYWORDS** section under it holds the frame's keywords, and
+**KEYWORD LIBRARY** under that shows [every keyword there
+is](#the-keyword-library). Each folds on its own. All three are in
+Library's right panel (**I**), beside the grid and under **VIEW** in the Loupe, and in Develop's
 **Info** tab at the bottom of the right tool strip. Info starts with the
 frame's card: its name, when it was taken (with an asterisk if you
 shifted the time), and the exposure. Click it for the camera, the size,
@@ -151,9 +153,9 @@ you last left it, in all three places and the next time greycard
 starts.
 
 Type a title and press **Enter** or **Tab**, or click a frame, to keep it;
-**Esc** puts back what was there. In the Keywords field a comma or
-**Enter** ends a word, which goes on at once and shows as a chip under
-the field's label; the **x** on a chip takes it off. A slash puts a
+**Esc** puts back what was there. In **KEYWORDS** a comma or
+**Enter** ends a word, which goes on at once and shows as a chip over
+the field; the **x** on a chip takes it off. A slash puts a
 keyword under another: `Places/Scotland/Skye` is Skye under Scotland
 under Places. Type `\/` for a slash inside a word (`AC\/DC`) and `\\`
 for a backslash. As you type, words already in your library that
@@ -162,7 +164,11 @@ paths with a level that does: **Up** and **Down** move through them, and
 **Tab**, **Enter** or a click takes one. **Esc** leaves the field, and
 the keys are rating keys again.
 
-Both act on every selected frame, as a rating does. With several
+Under the field, **Recent** has the last nine keywords you added, the
+latest first. Click one to put it on the frame, and again to take it
+off. Point at one to see its whole path.
+
+Both sections act on every selected frame, as a rating does. With several
 selected, a keyword only some of them carry is dimmed (click its word
 to put it on the rest), and titles that differ show as **Mixed**; a
 title typed there replaces all of them. **Ctrl+Z** takes back a
@@ -172,9 +178,57 @@ The caption and the place fields work as the title does. All of them
 are written into the frame's [exports](export.md#metadata) too.
 
 Keywords and the title are saved in the `.gcd`, and with **Write XMP
-sidecars** on they go into the XMP as well. The filter's **Keyword**
-column and its `keyword:` term find the words you add, and
-`keyword=Places` finds every keyword under Places too.
+sidecars** on they go into the XMP as well. The filter's `keyword:` term
+finds the words you add, and `keyword=Places` finds every keyword under
+Places too. Its **Keyword** column shows keywords as a tree, as the
+**Date** column does years and months: click the triangle to see what is
+under a keyword, and click the keyword to filter to it and everything
+under it.
+
+### The keyword library
+
+**KEYWORD LIBRARY** shows every keyword the frames in your library have
+as a tree, each with the number of frames that have it or anything under
+it. Click a parent to open or close it. The box in front of a keyword is
+checked when every selected frame has it, and has a dash when only some
+do. Click the box to put the keyword on all of them, or to take it off.
+Type in **Find a keyword** to see only the keywords with those letters.
+
+Right-click a keyword for its menu. **Show frames** filters the frames
+to those that have it or anything under it.
+
+**Rename...** changes a keyword, and everything under it, on every frame
+in your library. Drag a keyword onto another to move it there, or choose
+**Move to top level** to take it out from under its parent. Greycard
+first asks, with the number of frames that will change. A frame on a
+drive that is not connected keeps the old keyword, and the status line
+says how many did. **Ctrl+Z** does not take back a rename or a move:
+rename the keyword again instead.
+
+A filter that picks the keyword, or has it in a `keyword=` term, changes
+with it, saved filters and smart collections too. A `keyword:` term and
+plain words in the filter stay as you typed them.
+
+### Keyword libraries of your own
+
+A keyword library is a list you keep by name, whether or not any frame
+has its keywords yet: one for weddings, say, or for birds. The menu at
+the right of the section's header switches between them. **All keywords**
+is the tree of what your frames have.
+
+- **New library...** starts an empty one. **New keyword...** in the same
+  menu adds to it, and **New keyword under ...** in a keyword's
+  right-click menu adds under that keyword.
+- **Add to library** in a keyword's menu, under **All keywords**, puts
+  the keyword and everything under it in a library.
+- **Import library...** reads a keyword list from a text file: one
+  keyword a line, with a tab for each level, as Lightroom exports it.
+  Lightroom's synonyms are left out.
+- **Export library...** writes the open one as such a file.
+
+While a library is open, the **KEYWORDS** field offers its keywords as you
+type. Taking a keyword out of a library, or deleting the library, never
+takes a keyword off a frame.
 
 ## Culling mode
 
@@ -201,11 +255,12 @@ Library in.
 
 The panels are Library's, the same as beside the grid: the roots, the
 folders, and the collections on the left, and the scopes, the frame's
-card, **VIEW**, and **METADATA** on the right. **I**, or the **Info** icon at
-the right edge, shows or hides the right panel. The first time you
-open the Loupe or Compare the right panel opens with it; after that it
-is one panel for the grid, the Loupe, and Compare, open or closed as
-you last left it in any of them, and it stays that way next session.
+card, **VIEW**, **METADATA**, **KEYWORDS**, and **KEYWORD LIBRARY** on
+the right. **I**, or the **Info** icon at the right edge, shows or hides
+the right panel. The first time you open the Loupe or Compare the right
+panel opens with it; after that it is one panel for the grid, the Loupe,
+and Compare, open or closed as you last left it in any of them, and it
+stays that way next session.
 
 The grid has no culling mode of its own. The rating, flag and label
 keys work there as everywhere, and with [Move on](#move-on) turned on

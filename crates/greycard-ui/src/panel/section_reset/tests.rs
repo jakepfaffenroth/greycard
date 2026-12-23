@@ -120,7 +120,15 @@ fn every_header_reset_puts_back_what_a_new_edit_has() {
     }
     assert_eq!(all, original, "every section reset is a new edit");
     // Not a section here: no reset, nothing moved.
-    for name in ["mask", "retouch", "proof", "monitor", "metadata"] {
+    for name in [
+        "mask",
+        "retouch",
+        "proof",
+        "monitor",
+        "metadata",
+        "keywords",
+        "keyword-library",
+    ] {
         let mut e = moved.clone();
         assert!(!reset_section(&mut e, &original, None, name), "{name}");
         assert_eq!(e, moved);

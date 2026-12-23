@@ -100,6 +100,20 @@ fn a_new_section_lands_after_its_first_order_neighbor() {
     );
 }
 
+/// KEYWORDS came out of METADATA: a Loupe's order saved before it has
+/// it straight under METADATA, wherever that was dragged.
+#[test]
+fn keywords_follow_metadata_in_an_order_saved_before_them() {
+    assert_eq!(
+        first_of("cull"),
+        ["view", "metadata", "keywords", "keyword-library"]
+    );
+    assert_eq!(
+        reconcile(first_of("cull"), &names_of(&["metadata", "view"])),
+        names_of(&["metadata", "keywords", "keyword-library", "view"])
+    );
+}
+
 /// The Negative section heads the Film tab, above the film: a scan is
 /// made a positive before any film look. Develop's order has it no
 /// longer, and a saved Develop order that lists it, from before the

@@ -17,6 +17,7 @@ import { Tips, EdgeStrip, PanelButton, Banner, Meter, Segmented, Typing, SliderK
 export { Typing, TypedNumber, SliderKeys, SliderHold, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
 import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow, TabRow, TabSectionRow } from "structs.slint";
 import { ViewSection } from "panel/view-section.slint";
+import { KeywordLibrarySection } from "panel/keyword-library.slint";
 import { LibraryBar } from "panel/library-bar.slint";
 import { BesidePane } from "panel/beside.slint";
 import { AdjustmentsList, AdjustmentsSection } from "panel/mask.slint";
@@ -30,6 +31,8 @@ export { DetailWords, NoiseWords } from "panel/edit.slint";
 export { StripMarks } from "stores/marks.slint";
 export { MaskHandles, MaskPin, MasksState, PinIcon } from "stores/masks.slint";
 export { FilterPresetState, FilterState } from "stores/filters.slint";
+export { KeywordTree } from "stores/keywords.slint";
+import { KeywordTree } from "stores/keywords.slint";
 export { ExportMenuState } from "stores/export-menu.slint";
 export { ToastItem, ToastKind, ToastState } from "stores/toast.slint";
 import { ToastHost } from "kit/mod.slint";
@@ -79,6 +82,7 @@ import { FoldersSection } from "panel/folders.slint";
 import { RootsSection, QueueHeader } from "panel/roots.slint";
 import { CollectionsSection } from "panel/collections.slint";
 import { MetaSection } from "panel/meta.slint";
+import { KeywordsSection } from "panel/keywords.slint";
 import { PhotoCard } from "panel/photo-card.slint";
 import { SidebarStrip } from "panel/sidebars.slint";
 import { TopBar } from "panel/top-bar.slint";
@@ -1338,11 +1342,11 @@ export component App inherits Window {
     changed develop-view => {
         if (!root.develop-view) { root.badge-flash = false; }
     }
-    /// The METADATA section (`panel/words.rs`): whether a frame is
-    /// chosen, the texts the selection shares (each empty, and mixed,
-    /// when two differ: the title, the caption, and the location's
-    /// four) and its keywords, each marked for whether every frame
-    /// chosen has it.
+    /// The METADATA and KEYWORDS sections (`panel/words.rs`): whether a
+    /// frame is chosen, the texts the selection shares (each empty, and
+    /// mixed, when two differ: the title, the caption, and the
+    /// location's four) and its keywords, each marked for whether every
+    /// frame chosen has it.
     in property <bool> frame-meta-on: false;
     in property <FrameTexts> frame-texts;
     in property <FrameMarks> frame-texts-mixed;
@@ -1389,6 +1393,9 @@ export component App inherits Window {
     in-out property <[string]> keyword-completions: [];
     in-out property <int> keyword-pick: -1;
     in-out property <bool> collapsed-metadata: false;
+    in-out property <bool> collapsed-keywords: false;
+    in-out property <bool> collapsed-keyword-library: false;
+    in-out property <bool> keyword-sheet-open <=> KeywordTree.sheet-open;
     /// A text field sent: its place in `meta::Text::ALL`, and its text.
     callback text-edited(int, string);
     callback keyword-typed(string);
@@ -2057,7 +2064,7 @@ export component App inherits Window {
     // fold on two tabs opened on one leaves the other's sections
     // unmade and open: so it folds them. Light through Detail and the
     // white balance are Develop's and a mask's; Grain the Effects tab's
-    // and a mask's; METADATA Develop's and Cull's.
+    // and a mask's; METADATA and KEYWORDS Develop's and Cull's.
     function alone-with-masks() {
         if (root.shown-tab == "Masks") {
             root.collapsed-look = true;
@@ -4562,7 +4569,7 @@ export component App inherits Window {
             || root.delete-open || root.look-remove-open || root.move-confirm-open || root.local-previews-open || root.look-rename-open || root.overwrite-open || root.archive-open || root.archive-rejects-open
             || root.time-shift-open || root.geotag-open
             || root.settings-open || root.sync-open || root.import-open || root.match-open
-            || root.root-sheet-open || root.collection-picker-open || root.choice-sheet-open || root.collection-sheet-open || root.preset-group-sheet-open || root.preset-report-open
+            || root.root-sheet-open || root.collection-picker-open || root.choice-sheet-open || root.collection-sheet-open || root.preset-group-sheet-open || root.keyword-sheet-open || root.preset-report-open
             || root.lr-open || root.rt-open || root.keys-open;
     }
 
@@ -4682,6 +4689,9 @@ export component App inherits Window {
     changed preset-group-sheet-open => {
         if (!root.preset-group-sheet-open && !root.sheet-open()) { keys.focus(); }
     }
+    changed keyword-sheet-open => {
+        if (!root.keyword-sheet-open && !root.sheet-open()) { keys.focus(); }
+    }
     changed preset-report-open => {
         if (!root.preset-report-open && !root.sheet-open()) { keys.focus(); }
     }
@@ -4702,7 +4712,7 @@ export component App inherits Window {
         + (root.match-open ? 1 : 0) + (root.root-sheet-open ? 1 : 0)
         + (root.collection-picker-open ? 1 : 0) + (root.choice-sheet-open ? 1 : 0)
         + (root.collection-sheet-open ? 1 : 0) + (root.preset-group-sheet-open ? 1 : 0)
-        + (root.preset-report-open ? 1 : 0) + (root.lr-open ? 1 : 0) + (root.rt-open ? 1 : 0)
+        + (root.keyword-sheet-open ? 1 : 0) + (root.preset-report-open ? 1 : 0) + (root.lr-open ? 1 : 0) + (root.rt-open ? 1 : 0)
         + (root.keys-open ? 1 : 0);
     property <int> sheets-were: 0;
     changed sheets-up => {
@@ -5882,6 +5892,7 @@ export component App inherits Window {
             if (chord == "Esc" && root.choice-sheet-open) { root.choice-sheet-open = false; return EventResult.accept; }
             if (chord == "Esc" && root.collection-sheet-open) { root.collection-sheet-open = false; return EventResult.accept; }
             if (chord == "Esc" && root.preset-group-sheet-open) { root.preset-group-sheet-open = false; return EventResult.accept; }
+            if (chord == "Esc" && root.keyword-sheet-open) { root.keyword-sheet-open = false; return EventResult.accept; }
             if (chord == "Esc" && root.rejects-open) { root.rejects-answered(false); return EventResult.accept; }
             if (chord == "Esc" && root.delete-open) { root.delete-answered(0); return EventResult.accept; }
             if (chord == "Esc" && root.look-remove-open) { root.look-remove-answered(0); return EventResult.accept; }
@@ -7146,7 +7157,8 @@ export component App inherits Window {
                                     move-on-changed => { root.cull-move-on-changed(); }
                                     focus-keys => { keys.focus(); }
                                 }
-                                // The selection's title and keywords.
+                                // The selection's title, caption, and place, then
+                                // its keywords.
                                 if section == "metadata": MetaSection {
                                     reorderable: cull-stack.movable;
                                     reorder-started => { cull-stack.start(i); }
@@ -7159,18 +7171,44 @@ export component App inherits Window {
                                     frame-position: root.frame-position;
                                     texts-typed <=> root.texts-typed;
                                     texts-dirty <=> root.texts-dirty;
+                                    set-count: root.set-count;
+                                    collapsed-metadata <=> root.collapsed-metadata;
+                                    opened-alone => { root.alone-with-cull(); }
+                                    text-edited(field, t) => { root.text-edited(field, t); }
+                                    focus-keys => { keys.focus(); }
+                                }
+                                if section == "keywords": KeywordsSection {
+                                    reorderable: cull-stack.movable;
+                                    reorder-started => { cull-stack.start(i); }
+                                    reorder-moved(x, y) => { cull-stack.move(x, y); }
+                                    reorder-ended(commit) => { return cull-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    frame-meta-on: root.frame-meta-on;
                                     frame-keywords: root.frame-keywords;
                                     keyword-text <=> root.keyword-text;
                                     keyword-completions <=> root.keyword-completions;
                                     keyword-pick <=> root.keyword-pick;
                                     set-count: root.set-count;
-                                    collapsed-metadata <=> root.collapsed-metadata;
+                                    collapsed-keywords <=> root.collapsed-keywords;
                                     opened-alone => { root.alone-with-cull(); }
-                                    text-edited(field, t) => { root.text-edited(field, t); }
                                     keyword-typed(t) => { root.keyword-typed(t); }
                                     keyword-added(t) => { root.keyword-added(t); }
                                     keyword-removed(t) => { root.keyword-removed(t); }
                                     keyword-focused => { root.keyword-focused(); }
+                                    focus-keys => { keys.focus(); }
+                                }
+                                if section == "keyword-library": KeywordLibrarySection {
+                                    reorderable: cull-stack.movable;
+                                    reorder-started => { cull-stack.start(i); }
+                                    reorder-moved(x, y) => { cull-stack.move(x, y); }
+                                    reorder-ended(commit) => { return cull-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    frame-meta-on: root.frame-meta-on;
+                                    collapsed-keyword-library <=> root.collapsed-keyword-library;
+                                    ctrl-click-menu: root.ctrl-click-menu;
+                                    menu-shown => { return root.menu-shown(); }
+                                    menu-done => { root.menu-done(); }
+                                    opened-alone => { root.alone-with-cull(); }
                                     focus-keys => { keys.focus(); }
                                 }
                             }
@@ -8358,17 +8396,33 @@ export component App inherits Window {
                                 frame-position: root.frame-position;
                                 texts-typed <=> root.texts-typed;
                                 texts-dirty <=> root.texts-dirty;
+                                set-count: root.set-count;
+                                collapsed-metadata <=> root.collapsed-metadata;
+                                text-edited(field, t) => { root.text-edited(field, t); }
+                                focus-keys => { keys.focus(); }
+                            }
+                            develop-keywords := KeywordsSection {
+                                one-of-panel: !root.grid-open;
+                                frame-meta-on: root.frame-meta-on;
                                 frame-keywords: root.frame-keywords;
                                 keyword-text <=> root.keyword-text;
                                 keyword-completions <=> root.keyword-completions;
                                 keyword-pick <=> root.keyword-pick;
                                 set-count: root.set-count;
-                                collapsed-metadata <=> root.collapsed-metadata;
-                                text-edited(field, t) => { root.text-edited(field, t); }
+                                collapsed-keywords <=> root.collapsed-keywords;
                                 keyword-typed(t) => { root.keyword-typed(t); }
                                 keyword-added(t) => { root.keyword-added(t); }
                                 keyword-removed(t) => { root.keyword-removed(t); }
                                 keyword-focused => { root.keyword-focused(); }
+                                focus-keys => { keys.focus(); }
+                            }
+                            develop-keyword-library := KeywordLibrarySection {
+                                one-of-panel: !root.grid-open;
+                                frame-meta-on: root.frame-meta-on;
+                                collapsed-keyword-library <=> root.collapsed-keyword-library;
+                                ctrl-click-menu: root.ctrl-click-menu;
+                                menu-shown => { return root.menu-shown(); }
+                                menu-done => { root.menu-done(); }
                                 focus-keys => { keys.focus(); }
                             }
                         }
@@ -8680,8 +8734,8 @@ export component App inherits Window {
         archive-rejects-all(title) => { root.choice-sheet-ask("archive-rejects", title); }
     }
 
-    // Library's right sidebar: METADATA beside the grid, above the
-    // filmstrip and its bar.
+    // Library's right sidebar: METADATA and KEYWORDS beside the grid,
+    // above the filmstrip and its bar.
     if root.library-right: Rectangle {
         x: root.width - root.edge-r - root.right-w;
         y: root.top-h;
@@ -8720,17 +8774,31 @@ export component App inherits Window {
                     frame-position: root.frame-position;
                     texts-typed <=> root.texts-typed;
                     texts-dirty <=> root.texts-dirty;
+                    set-count: root.set-count;
+                    collapsed-metadata <=> root.collapsed-metadata;
+                    text-edited(field, t) => { root.text-edited(field, t); }
+                    focus-keys => { keys.focus(); }
+                }
+                library-keywords := KeywordsSection {
+                    frame-meta-on: root.frame-meta-on;
                     frame-keywords: root.frame-keywords;
                     keyword-text <=> root.keyword-text;
                     keyword-completions <=> root.keyword-completions;
                     keyword-pick <=> root.keyword-pick;
                     set-count: root.set-count;
-                    collapsed-metadata <=> root.collapsed-metadata;
-                    text-edited(field, t) => { root.text-edited(field, t); }
+                    collapsed-keywords <=> root.collapsed-keywords;
                     keyword-typed(t) => { root.keyword-typed(t); }
                     keyword-added(t) => { root.keyword-added(t); }
                     keyword-removed(t) => { root.keyword-removed(t); }
                     keyword-focused => { root.keyword-focused(); }
+                    focus-keys => { keys.focus(); }
+                }
+                library-keyword-library := KeywordLibrarySection {
+                    frame-meta-on: root.frame-meta-on;
+                    collapsed-keyword-library <=> root.collapsed-keyword-library;
+                    ctrl-click-menu: root.ctrl-click-menu;
+                    menu-shown => { return root.menu-shown(); }
+                    menu-done => { root.menu-done(); }
                     focus-keys => { keys.focus(); }
                 }
             }
@@ -10077,6 +10145,20 @@ export component App inherits Window {
         name <=> root.preset-group-sheet-name;
         placeholder: "";
         done => { root.preset-group-sheet-done(); }
+    }
+    // The keywords' sheet: the collection sheet's card, asking a keyword
+    // library's or a keyword's name, or whether to rename or delete one.
+    if root.keyword-sheet-open: CollectionSheet {
+        open <=> root.keyword-sheet-open;
+        title: KeywordTree.sheet-title;
+        note: KeywordTree.sheet-note;
+        asks-name: KeywordTree.sheet-asks-name;
+        verb: KeywordTree.sheet-verb;
+        name <=> KeywordTree.sheet-name;
+        placeholder: "";
+        error: KeywordTree.sheet-error;
+        edited(t) => { KeywordTree.sheet-edited(t); }
+        done => { KeywordTree.sheet-done(); }
     }
     // The root sheet: a root's name, from its row's menu.
     if root.root-sheet-open: RootSheet {

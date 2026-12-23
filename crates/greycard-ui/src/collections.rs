@@ -215,6 +215,18 @@ impl Store {
         self.smart.iter().find(|s| s.id == id)
     }
 
+    /// A keyword renamed in every smart collection whose filter asks for
+    /// it, each written, and how many did.
+    pub fn rename_keyword(&mut self, from: &str, to: &str) -> usize {
+        let changed: Vec<String> = (self.smart.iter_mut())
+            .filter_map(|s| s.filter.rename_keyword(from, to).then(|| s.id.clone()))
+            .collect();
+        for id in &changed {
+            self.save(id);
+        }
+        changed.len()
+    }
+
     /// Whether `id` is taken: by a collection here, or by a file in
     /// the folder.
     pub fn id_taken(&self, id: &str) -> bool {

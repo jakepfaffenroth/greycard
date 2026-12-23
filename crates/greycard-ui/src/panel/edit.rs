@@ -1963,6 +1963,16 @@ pub(crate) const FOLDS: &[Fold] = &[
         App::set_collapsed_metadata,
     ),
     (
+        "keywords",
+        App::get_collapsed_keywords,
+        App::set_collapsed_keywords,
+    ),
+    (
+        "keyword-library",
+        App::get_collapsed_keyword_library,
+        App::set_collapsed_keyword_library,
+    ),
+    (
         "snapshots",
         App::get_collapsed_snapshots,
         App::set_collapsed_snapshots,

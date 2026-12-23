@@ -853,6 +853,32 @@ pub(crate) fn set_meta_each(
     next
 }
 
+/// Keyword `from`, and everything under it, changed to `to` on
+/// `frames`, and written as [`set_meta`] writes a change: how many
+/// files moved, and the row to move the selection to. Not a step for
+/// culling's undo: a rename reaches frames that are not in hand, and
+/// an undo here would put back only those that are.
+pub(crate) fn rename_keyword(
+    st: &mut State,
+    app: &App,
+    frames: &[usize],
+    from: &str,
+    to: &str,
+) -> (usize, Option<usize>) {
+    let cells = &crate::rows::writable_frames(st, app, frames);
+    let was_shown: Vec<bool> = cells.iter().map(|&c| row_of(st, c).is_some()).collect();
+    let mut moved = Vec::new();
+    for f in st.files_of(cells) {
+        let meta = &mut st.sidecars[f].meta;
+        if let Some(words) = greycard_library::keywords::renamed(&meta.keywords, from, to) {
+            meta.set_keywords(words);
+            moved.push(f);
+        }
+    }
+    let next = tags_shown(st, app, cells, &was_shown, &moved);
+    (moved.len(), next)
+}
+
 /// Each of `files` with its tags as they stand, before a change.
 fn tags_before(st: &State, files: &[usize]) -> Vec<(usize, Tags)> {
     files
@@ -2890,6 +2916,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 filter: _,
                 filter_columns: _,
                 date_open: _,
+                keyword_open: _,
                 filter_saved: _,
                 index: _,
                 index_reader: _,
@@ -2905,6 +2932,7 @@ fn follow_paths(st: &mut State, was: &Path, to: &Path) {
                 loads: _,
                 thumb_run: _,
                 words: _,
+                keywords: _,
             },
         develop:
             Develop {

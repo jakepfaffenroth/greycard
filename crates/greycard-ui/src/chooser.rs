@@ -80,6 +80,28 @@ pub fn choose_open_many(
     );
 }
 
+/// Ask the desktop where to save a file, the same way: `name` is the one
+/// offered. The dialog itself asks before a file there is written over.
+pub fn choose_save(
+    title: impl Into<String>,
+    start: PathBuf,
+    name: impl Into<String>,
+    filter: (String, Vec<String>),
+    done: impl FnOnce(Result<Option<PathBuf>>) + Send + 'static,
+) {
+    ask(
+        Ask {
+            title: title.into(),
+            folder: start,
+            name: Some(name.into()),
+            filter,
+            directory: false,
+            multiple: false,
+        },
+        move |picked| done(picked.map(|p| p.into_iter().next())),
+    );
+}
+
 /// Ask the desktop for a folder to open, the same way. A folder
 /// chooser has no filter and replies with one directory.
 pub fn choose_folder(

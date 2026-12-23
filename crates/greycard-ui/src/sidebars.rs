@@ -452,13 +452,14 @@ mod tests {
         assert!(!app.get_right_hidden(), "M expands the right sidebar");
         assert_eq!(app.get_panel_tab(), "Masks");
         // Info sits at the foot of Develop's right strip: the frame's
-        // card in the panel head's place, and METADATA under it. The
-        // card opens on a click.
+        // card in the panel head's place, and METADATA and KEYWORDS
+        // under it. The card opens on a click.
         icon("info").invoke_accessible_default_action();
         crate::testing::settle(&app);
         assert_eq!(app.get_panel_tab(), "Info");
         assert_eq!(app.get_tool_lit(), "info");
         assert_eq!(crate::testing::count_id(&app, "App::develop-meta"), 1);
+        assert_eq!(crate::testing::count_id(&app, "App::develop-keywords"), 1);
         assert_eq!(crate::testing::count_id(&app, "App::head"), 0);
         assert_eq!(crate::testing::count_id(&app, "App::develop-card"), 1);
         assert!(!app.get_info_expanded());
@@ -508,6 +509,7 @@ mod tests {
         crate::testing::settle(&app);
         assert!(app.get_library_right());
         assert_eq!(crate::testing::count_id(&app, "App::library-meta"), 1);
+        assert_eq!(crate::testing::count_id(&app, "App::library-keywords"), 1);
         assert_eq!(crate::testing::count_id(&app, "App::library-card"), 1);
         assert!(app.get_info_expanded(), "the card is as Develop left it");
         crate::testing::press(&app, "i");

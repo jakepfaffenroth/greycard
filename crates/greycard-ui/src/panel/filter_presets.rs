@@ -153,6 +153,19 @@ impl Store {
         }
     }
 
+    /// A keyword renamed in every saved filter that asks for it, and how
+    /// many did.
+    pub(crate) fn rename_keyword(&mut self, from: &str, to: &str) -> usize {
+        let changed = (self.list.iter_mut())
+            .map(|p| p.filter.rename_keyword(from, to))
+            .filter(|changed| *changed)
+            .count();
+        if changed > 0 {
+            self.save();
+        }
+        changed
+    }
+
     /// Whether a saved filter has `name` already, its case and the
     /// spaces about it aside: "Test " is "test".
     pub(crate) fn taken(&self, name: &str) -> bool {
