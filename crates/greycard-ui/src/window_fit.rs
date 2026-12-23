@@ -19,6 +19,8 @@ pub(crate) mod full_screen;
 pub(crate) mod kept;
 pub(crate) mod menu_bar;
 pub(crate) mod scale;
+#[cfg(target_os = "macos")]
+pub(crate) mod title_bar;
 pub(crate) mod work_area;
 
 use scale::Scale;

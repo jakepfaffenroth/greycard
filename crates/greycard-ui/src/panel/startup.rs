@@ -1211,6 +1211,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                     #[cfg(target_os = "macos")]
                     if let Some(app) = app_weak.upgrade() {
                         crate::layer_space::prepare(&app, &state.borrow().develop.monitors);
+                        crate::window_fit::title_bar::tint(&app);
                     }
                     if let slint::GraphicsAPI::WGPU30 { device, queue, .. } = api {
                         // Once per renderer, on its first frame drawn

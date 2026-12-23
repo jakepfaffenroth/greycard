@@ -193,10 +193,11 @@ windows-sys = { workspace = true, features = ["Win32_Devices_Display", "Win32_Fo
 objc2 = "0.6"
 objc2-foundation = { version = "0.3", default-features = false, features = ["std", "NSArray", "NSDictionary", "NSEnumerator", "NSString", "NSURL", "NSValue"] }
 # The displays' profiles from ColorSync (CoreGraphics), and their names
-# and work areas (NSScreen). winit already carries all three on the Mac.
+# and work areas (NSScreen), and the title bar's color (NSWindow).
+# winit already carries all three on the Mac.
 objc2-core-foundation = { version = "0.3", default-features = false, features = ["std", "CFData", "CFPreferences", "CFString"] }
 objc2-core-graphics = { version = "0.3", default-features = false, features = ["std", "CGColorSpace", "CGDirectDisplay", "CGDisplayConfiguration", "CGError"] }
-objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSGraphics", "NSScreen"] }
+objc2-app-kit = { version = "0.3", default-features = false, features = ["std", "NSColor", "NSGraphics", "NSResponder", "NSScreen", "NSView", "NSWindow", "objc2-core-foundation"] }
 # The window's Metal layer tagged with the monitor's space
 # (`layer_space`). wgpu-hal already carries it on the Mac.
 objc2-quartz-core = { version = "0.3", default-features = false, features = ["std", "CALayer", "CAMetalLayer", "objc2-core-graphics"] }
