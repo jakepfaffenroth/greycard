@@ -15,7 +15,7 @@ export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeStrip, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, SliderHold, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
-import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow, TabRow, TabSectionRow } from "structs.slint";
+import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionLine, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow, TabRow, TabSectionRow } from "structs.slint";
 import { ViewSection } from "panel/view-section.slint";
 import { KeywordLibrarySection } from "panel/keyword-library.slint";
 import { LibraryBar } from "panel/library-bar.slint";
@@ -305,6 +305,7 @@ export component App inherits Window {
     pure callback frame-drag-count(int) -> int;
     callback frame-dropped-on-folder(int, int);
     callback frame-dropped-on-root(int, string);
+    callback frame-dropped-on-collection(int, string);
     callback frame-drag-spring-root(string);
     callback frame-drag-ended();
     /// The frame right-clicked, its own folder opened in the browser
@@ -1437,6 +1438,18 @@ export component App inherits Window {
     /// renames it, sorts it by capture time, forgets its missing frames
     /// or deletes it.
     in property <[CollectionChip]> collections: [];
+    /// The pane's tree of them (`panel::collections`): the sets the
+    /// collections name and the empty ones kept, and the collections in the
+    /// open ones. A set's triangle or row opens and shuts it, its
+    /// menu makes a collection or a set in it, renames it or deletes
+    /// it, and a collection dragged onto a set goes into it.
+    in property <[CollectionLine]> collection-lines: [];
+    callback collection-set-toggled(string);
+    callback collection-set-new-collection(string);
+    callback collection-set-new(string);
+    callback collection-set-rename(string);
+    callback collection-set-delete(string);
+    callback collection-moved-to(string, string);
     in-out property <bool> collapsed-collections: false;
     callback collection-picked(string);
     callback collection-rename(string);
@@ -5849,6 +5862,7 @@ export component App inherits Window {
                 FrameDrag.active = false;
                 FrameDrag.target-row = -1;
                 FrameDrag.target-root = "";
+                FrameDrag.target-collection = "";
                 FrameDrag.target-name = "";
                 FrameDrag.source-row = -1;
                 FrameDrag.cancels += 1;
@@ -8476,6 +8490,7 @@ export component App inherits Window {
             drag-count(r) => { return root.frame-drag-count(r); }
             frame-dropped-on-folder(src, dst) => { root.frame-dropped-on-folder(src, dst); }
             frame-dropped-on-root(src, p) => { root.frame-dropped-on-root(src, p); }
+            frame-dropped-on-collection(src, id) => { root.frame-dropped-on-collection(src, id); }
             frame-drag-ended => { root.frame-drag-ended(); }
             stack-clicked(r) => { root.stack-badge(r); }
             cell-meta(r, k, v) => { root.cell-meta(r, k, v); }
@@ -8657,6 +8672,7 @@ export component App inherits Window {
         drag-count(r) => { return root.frame-drag-count(r); }
         frame-dropped-on-folder(src, dst) => { root.frame-dropped-on-folder(src, dst); }
         frame-dropped-on-root(src, p) => { root.frame-dropped-on-root(src, p); }
+        frame-dropped-on-collection(src, id) => { root.frame-dropped-on-collection(src, id); }
         frame-drag-ended => { root.frame-drag-ended(); }
         focus-keys => { keys.focus(); }
         loading-shown: root.loading-shown;
@@ -9139,9 +9155,15 @@ export component App inherits Window {
                                 reorder-started => { left-stack.start(i); }
                                 reorder-moved(x, y) => { left-stack.move(x, y); }
                                 reorder-ended(commit) => { return left-stack.end(commit); }
-                                collections: root.collections;
+                                lines: root.collection-lines;
                                 ctrl-click-menu: root.ctrl-click-menu;
                                 collapsed-collections <=> root.collapsed-collections;
+                                set-toggled(path) => { root.collection-set-toggled(path); }
+                                set-new-collection(path) => { root.collection-set-new-collection(path); }
+                                set-new(path) => { root.collection-set-new(path); }
+                                set-rename(path) => { root.collection-set-rename(path); }
+                                set-delete(path) => { root.collection-set-delete(path); }
+                                moved-to(id, path) => { root.collection-moved-to(id, path); }
                                 picked(id) => { root.commit-texts(); root.collection-picked(id); }
                                 rename(id) => { root.collection-rename(id); }
                                 delete(id) => { root.collection-delete(id); }
@@ -10681,10 +10703,10 @@ export component App inherits Window {
     }
 
     // Floating pill following the pointer while dragging frames toward
-    // the folder tree or roots. Hidden during in-grid collection
-    // reordering until the pointer enters a drop target.
-    if FrameDrag.active && (FrameDrag.target-row >= 0 || FrameDrag.target-root != "" || !root.collection-reorder): Rectangle {
-        property <bool> has-target: FrameDrag.target-row >= 0 || FrameDrag.target-root != "";
+    // the folder tree, the roots, or a collection. Hidden during in-grid
+    // collection reordering until the pointer enters a drop target.
+    if FrameDrag.active && (FrameDrag.target-row >= 0 || FrameDrag.target-root != "" || FrameDrag.target-collection != "" || !root.collection-reorder): Rectangle {
+        property <bool> has-target: FrameDrag.target-row >= 0 || FrameDrag.target-root != "" || FrameDrag.target-collection != "";
         x: max(4px, min(FrameDrag.x + 14px, root.width - self.width - 4px));
         y: max(4px, min(FrameDrag.y + 14px, root.height - self.height - 4px));
         width: min(drag-label.preferred-width + 2 * Theme.space-2, root.width - 8px);
@@ -10696,7 +10718,10 @@ export component App inherits Window {
         drag-label := Text {
             x: Theme.space-2;
             width: parent.width - 2 * Theme.space-2;
-            text: has-target
+            text: FrameDrag.target-collection != ""
+                // Beside the pointer, frames dragged over a collection: let go, they go into it
+                ? @tr("Add {n} frame to {}" | "Add {n} frames to {}" % max(1, FrameDrag.count), FrameDrag.target-name)
+                : has-target
                 ? @tr("Move {n} frame to {}" | "Move {n} frames to {}" % max(1, FrameDrag.count), FrameDrag.target-name)
                 : @tr("Move {n} frame" | "Move {n} frames" % max(1, FrameDrag.count));
             color: has-target ? Theme.text : Theme.text-secondary;

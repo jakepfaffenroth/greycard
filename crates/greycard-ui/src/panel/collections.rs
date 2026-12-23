@@ -28,21 +28,28 @@
 //! held list narrowed as its field is typed into; a pick goes by id. A
 //! menu of hundreds was no use to read, and taller than the device's
 //! texture limit it ended the editor (`MenuFit` in the window's theme).
+//!
+//! The pane draws them as a tree of sets (`collections::sets`):
+//! a set is a slash path, opens and shuts by its triangle, and which
+//! are open is kept in the settings. Its menu makes a collection or a
+//! set in it, renames it, and deletes it, its contents moving up a
+//! level; a collection dragged onto a set takes it as its set.
 
-use std::collections::{HashMap, HashSet};
+use std::collections::{BTreeSet, HashMap, HashSet};
 use std::path::{Path, PathBuf};
 use std::rc::Rc;
 
 use greycard_library::Rehash;
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
-use crate::collections::{Collection, Frame, Pair, Smart, full_name};
+use crate::collections::{Collection, Frame, Node, Pair, Smart, full_name};
 use crate::filter::{Saved, SavedBar};
 use crate::panel::browser::chosen_frames;
 use crate::roots::View;
 use crate::worker::Worker;
 use crate::{
-    App, CollectionChip, CollectionChoice, CollectionHeld, FilterState, Shared, State, tr,
+    App, CollectionChip, CollectionChoice, CollectionHeld, CollectionLine, FilterState, Shared,
+    State, tr,
 };
 
 /// How many collections Add to collection names; All collections...
@@ -57,6 +64,12 @@ pub(crate) const MENU_NAMED: usize = greycard_library::collections::RECENT;
 pub(crate) struct Held {
     /// The sidebar's rows, replaced only when they change.
     pub(crate) rows: Rc<VecModel<CollectionChip>>,
+    /// The pane's tree of them, the same way: the sets, and the
+    /// collections in those open.
+    pub(crate) lines: Rc<VecModel<CollectionLine>>,
+    /// The sets open in the tree, by path: the settings'
+    /// `collection_sets_open`.
+    pub(crate) open: BTreeSet<String>,
     /// The few the frame menu names, replaced only when they change: a
     /// model made afresh rebuilds the menu's items under a menu that is
     /// up.
@@ -74,8 +87,9 @@ pub(crate) struct Held {
 /// What the collection sheet is asking, while it is up.
 #[derive(Debug, Clone, PartialEq)]
 pub(crate) enum Asked {
-    /// A name for a new collection, these frames to go into it.
-    New { add: Vec<Frame> },
+    /// A name for a new collection, these frames to go into it, typed
+    /// inside the set `inside` (the top level when empty).
+    New { add: Vec<Frame>, inside: String },
     /// A name for the filter, kept as a smart collection under `root`,
     /// or every root.
     Smart {
@@ -86,6 +100,14 @@ pub(crate) enum Asked {
     Rename(String),
     /// Whether to delete one, by its id.
     Delete(String),
+    /// A path for a new set, typed inside the set `inside` (the top
+    /// level when empty).
+    NewSet { inside: String },
+    /// A new path for the set at this one.
+    RenameSet(String),
+    /// Whether to delete the set at this path, which holds
+    /// collections: they move up a level.
+    DeleteSet(String),
     /// A name for version `id` of the file at `path`: the sheet lent to
     /// the versions (`panel::versions`), which have no sets.
     Version { path: PathBuf, id: String },
@@ -278,6 +300,8 @@ pub(crate) fn show(st: &State, app: &App) {
     // In place, as the roots' rows (`roots::show`): rows made again
     // leave the list empty for a frame, and all under it jumps.
     let held = &st.views.collections_held;
+    let lines = lines_of(store, &held.open, &chips);
+    crate::panel::startup::sync_rows(&held.lines, lines);
     crate::panel::startup::sync_rows(&held.rows, chips);
     let (places, more) = menu_places(&store.list, &store.recent);
     let quick = places
@@ -288,6 +312,159 @@ pub(crate) fn show(st: &State, app: &App) {
     app.set_collection_has_more(more);
     app.set_collection_open(open.map(|id| name_of(st, id)).unwrap_or_default().into());
     app.set_collection_reorder(open.is_some() && hand);
+}
+
+/// The tree's rows from the store's: `chips` is the flat list's, the
+/// hand-filled ones then the smart ones, as [`show`] makes it. A
+/// collection's row carries its own path, what a collection made
+/// inside it is typed under; a set's row that is a collection carries
+/// its chip, named as the set.
+fn lines_of(
+    store: &crate::collections::Store,
+    open: &BTreeSet<String>,
+    chips: &[CollectionChip],
+) -> Vec<CollectionLine> {
+    use crate::collections::sets::Own;
+    use greycard_library::collection_sets::{clean, leaf};
+    let chip_of = |own: Own| match own {
+        Own::Collection(at) => chips.get(at),
+        Own::Smart(at) => chips.get(store.list.len() + at),
+    };
+    let nodes = store.tree(open);
+    // Each plain set row drawn with its total, in one pass over the store.
+    let totals = store.frames_in(nodes.iter().filter_map(|n| match n {
+        Node::Set {
+            path, own: None, ..
+        } => Some(path.as_str()),
+        _ => None,
+    }));
+    nodes
+        .into_iter()
+        .filter_map(|node| match node {
+            Node::Set {
+                path,
+                depth,
+                open,
+                filled,
+                own,
+            } => {
+                // A collection's own row carries it, its own count with it;
+                // a plain set, only its name and its total.
+                let mut chip = match own.and_then(chip_of) {
+                    Some(c) => c.clone(),
+                    None => CollectionChip {
+                        count: totals.get(&path).copied().unwrap_or(0) as i32,
+                        ..Default::default()
+                    },
+                };
+                chip.name = leaf(&path).into();
+                chip.set = clean(&chip.set).into();
+                Some(CollectionLine {
+                    is_set: true,
+                    depth: depth as i32,
+                    expanded: open,
+                    children: filled,
+                    chip,
+                    path: path.into(),
+                })
+            }
+            Node::Collection { at, depth } => chip_of(Own::Collection(at)).map(|c| item(c, depth)),
+            Node::Smart { at, depth } => chip_of(Own::Smart(at)).map(|c| item(c, depth)),
+        })
+        .collect()
+}
+
+/// A collection's row, `depth` sets in, with its own path: what a
+/// collection made inside it is typed under.
+fn item(chip: &CollectionChip, depth: usize) -> CollectionLine {
+    use greycard_library::collection_sets::{clean, join};
+    let mut chip = chip.clone();
+    chip.set = clean(&chip.set).into();
+    CollectionLine {
+        is_set: false,
+        path: clean(&join(&chip.set, &chip.name)).into(),
+        depth: depth as i32,
+        expanded: false,
+        children: false,
+        chip,
+    }
+}
+
+/// The set `path` and every set it is in opened, and kept so.
+fn open_to(st: &mut State, path: &str) {
+    use greycard_library::collection_sets::parent;
+    let mut at = path;
+    let mut changed = false;
+    while !at.is_empty() {
+        changed |= st.views.collections_held.open.insert(at.to_string());
+        at = parent(at);
+    }
+    if changed {
+        keep_open(st);
+    }
+}
+
+/// The open sets written to the settings.
+fn keep_open(st: &State) {
+    let open: Vec<String> = st.views.collections_held.open.iter().cloned().collect();
+    crate::panel::prefs::keep(st, |s| s.collection_sets_open = open);
+}
+
+/// A set's triangle or row: it opened or shut.
+fn set_toggled(st: &mut State, app: &App, path: &str) {
+    let open = &mut st.views.collections_held.open;
+    if !open.remove(path) {
+        open.insert(path.to_string());
+    }
+    keep_open(st);
+    show(st, app);
+}
+
+/// Delete set... on `path`: an empty one goes at once; one holding
+/// collections asks first.
+fn set_delete(st: &mut State, app: &App, path: &str) {
+    if st.views.collections.holds_any(path) {
+        ask(st, app, Asked::DeleteSet(path.to_string()));
+    } else {
+        set_deleted(st, app, path);
+    }
+}
+
+/// The set `path` deleted, what it held moved up a level, and the
+/// open ones moved with it.
+fn set_deleted(st: &mut State, app: &App, path: &str) {
+    let Some(moved) = st.views.collections.delete_set(path) else {
+        return;
+    };
+    tracing::info!("collection set {path} deleted, {moved} collections moved up a level");
+    let held = &mut st.views.collections_held;
+    held.open = crate::collections::sets::deleted_open(&held.open, path);
+    keep_open(st);
+    let said = match moved {
+        0 => tr!("deleted the set {name}", name = path),
+        n => tr!(
+            "deleted the set {name}; {n} collection moved up a level"
+                | "deleted the set {name}; {n} collections moved up a level" % n,
+            name = path
+        ),
+    };
+    crate::panel::plate::say_done(st, app, said);
+}
+
+/// A collection dragged onto the set `set`, `""` the top level.
+fn moved_to(st: &mut State, app: &App, id: &str, set: &str) {
+    let name = name_of(st, id);
+    if !st.views.collections.move_to(id, set) {
+        return;
+    }
+    tracing::info!("collection {name} moved to the set {set:?}");
+    open_to(st, set);
+    let said = if set.is_empty() {
+        tr!("moved {name} to the top level", name = name)
+    } else {
+        tr!("moved {name} to {set}", name = name, set = set)
+    };
+    crate::panel::plate::say_done(st, app, said);
 }
 
 /// The view a smart collection looks over: the root it was saved under,
@@ -564,6 +741,41 @@ fn add_to(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, id: &str, frames: 
     }
 }
 
+/// The cells a drag from grid or strip row `row` carries: the
+/// selection when the row is in it, else that row's frame alone.
+fn dragged_cells(st: &State, row: i32) -> Vec<usize> {
+    let Some(&cell) = usize::try_from(row)
+        .ok()
+        .and_then(|r| st.views.shown.get(r))
+    else {
+        return Vec::new();
+    };
+    let chosen = chosen_frames(st);
+    if chosen.contains(&cell) {
+        chosen
+    } else {
+        vec![cell]
+    }
+}
+
+/// Frames dragged from grid or strip row `row` let go on collection
+/// `id`'s row: into it, as Add to collection puts them.
+fn dropped_on(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, row: i32, id: &str) {
+    let frames = {
+        let st = state.borrow();
+        if st.views.collections.collection(id).is_none() {
+            tracing::warn!("collection {id}: gone before the dragged frames went in");
+            return;
+        }
+        frames_of(&st, &dragged_cells(&st, row))
+    };
+    if frames.is_empty() {
+        tracing::warn!("frames dropped on collection {id} from row {row}: none there");
+        return;
+    }
+    add_to(state, app, worker, id, &frames);
+}
+
 /// A version just made, `id`, of cell `c`'s frame while a collection is
 /// the list: into the collection right after the frame it was made from,
 /// so its cell comes in beside it to be opened and named, as it would in
@@ -788,8 +1000,12 @@ fn forget_missing(state: &Rc<Shared>, app: &App, id: &str) {
 fn ask(st: &mut State, app: &App, asked: Asked) {
     app.set_collection_sheet_error("".into());
     let (title, note, asks, verb, name) = match &asked {
-        Asked::New { add } => (
-            tr!("New collection"),
+        Asked::New { add, inside } => (
+            match inside.as_str() {
+                "" => tr!("New collection"),
+                // The collection sheet's title, making one inside a set
+                set => tr!("New collection in {set}", set = set),
+            },
             match add.len() {
                 0 => String::new(),
                 n => tr!("{n} frame go into it" | "{n} frames go into it" % n),
@@ -819,6 +1035,39 @@ fn ask(st: &mut State, app: &App, asked: Asked) {
         Asked::Delete(id) => (
             tr!("Delete {}?", name_of(st, id)),
             tr!("Its file is deleted. The frames in it are not touched."),
+            false,
+            tr!("Delete"),
+            String::new(),
+        ),
+        Asked::NewSet { inside } => (
+            match inside.as_str() {
+                "" => tr!("New set"),
+                // The collection sheet's title, making a set inside a set
+                set => tr!("New set in {set}", set = set),
+            },
+            tr!("Use slashes to nest sets (e.g., Clients/2026)."),
+            true,
+            tr!("Create"),
+            String::new(),
+        ),
+        Asked::RenameSet(path) => (
+            tr!("Rename set"),
+            // The collection sheet, renaming a set of collections
+            tr!("Everything in it moves with it. Use slashes to nest sets."),
+            true,
+            tr!("Rename"),
+            path.clone(),
+        ),
+        Asked::DeleteSet(path) => (
+            tr!("Delete {}?", path),
+            match st.views.collections.held_in(path) {
+                // The collection sheet: a set holding only sets deleted
+                0 => tr!("Its sets move up a level."),
+                n => tr!(
+                    "Its {n} collection moves up a level. No collection is deleted."
+                        | "Its {n} collections move up a level. No collection is deleted." % n
+                ),
+            },
             false,
             tr!("Delete"),
             String::new(),
@@ -917,6 +1166,65 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
         crate::panel::filter_presets::deleted(&mut st, app, &id);
         return;
     }
+    if let Asked::NewSet { inside } = asked {
+        if !named {
+            st.views.collections_held.asked = Some(Asked::NewSet { inside });
+            return;
+        }
+        let typed = greycard_library::collection_sets::join(&inside, &typed);
+        match st.views.collections.new_set(&typed) {
+            Some(path) => {
+                app.set_collection_sheet_open(false);
+                tracing::info!("collection set {path} made");
+                open_to(&mut st, greycard_library::collection_sets::parent(&path));
+                let said = tr!("made the set {name}", name = path);
+                crate::panel::plate::say_done(&mut st, app, said);
+                show(&st, app);
+            }
+            None => {
+                let path = greycard_library::collection_sets::clean(&typed);
+                app.set_collection_sheet_error(
+                    // The collection sheet: the set typed is there already
+                    tr!("There is a set called \"{name}\" already.", name = path).into(),
+                );
+                st.views.collections_held.asked = Some(Asked::NewSet { inside });
+            }
+        }
+        return;
+    }
+    if let Asked::RenameSet(from) = asked {
+        if !named {
+            st.views.collections_held.asked = Some(Asked::RenameSet(from));
+            return;
+        }
+        let to = greycard_library::collection_sets::clean(&typed);
+        if greycard_library::collection_sets::within(&to, &from) && to != from {
+            app.set_collection_sheet_error(
+                // The collection sheet: a set renamed to a path inside itself
+                tr!("A set cannot go inside itself.").into(),
+            );
+            st.views.collections_held.asked = Some(Asked::RenameSet(from));
+            return;
+        }
+        app.set_collection_sheet_open(false);
+        if let Some(moved) = st.views.collections.rename_set(&from, &to) {
+            tracing::info!("collection set {from} renamed to {to}, {moved} collections in it");
+            let held = &mut st.views.collections_held;
+            held.open = crate::collections::sets::renamed_open(&held.open, &from, &to);
+            open_to(&mut st, greycard_library::collection_sets::parent(&to));
+            keep_open(&st);
+            let said = tr!("renamed the set to {name}", name = to);
+            crate::panel::plate::say_done(&mut st, app, said);
+            members_changed(&mut st, app);
+        }
+        return;
+    }
+    if let Asked::DeleteSet(path) = asked {
+        app.set_collection_sheet_open(false);
+        set_deleted(&mut st, app, &path);
+        members_changed(&mut st, app);
+        return;
+    }
     if !named && !matches!(asked, Asked::Delete(_) | Asked::QueueOut { .. }) {
         // Nothing typed: the sheet stays, as it was.
         st.views.collections_held.asked = Some(asked);
@@ -926,13 +1234,16 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
     let mut reopen = None;
     let mut relist_queue = false;
     match asked {
-        Asked::New { add } => {
+        Asked::New { add, inside } => {
+            let typed = greycard_library::collection_sets::join(&inside, &typed);
             let mut c = Collection::new(&typed);
             while st.views.collections.id_taken(&c.id) {
                 c = Collection::new(&typed);
             }
             let added = c.add(&add).added;
             let (id, name) = (c.id.clone(), full_name(&c.set, &c.name));
+            // Its set opened, so the new one is in sight.
+            open_to(&mut st, &c.set);
             st.views.collections.list.push(c);
             st.views.collections.sort();
             st.views.collections.save(&id);
@@ -956,6 +1267,7 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
                 s = Smart::new(&typed, filter.clone(), root.clone());
             }
             let (id, name) = (s.id.clone(), full_name(&s.set, &s.name));
+            open_to(&mut st, &s.set);
             tracing::info!(
                 "smart collection {name} saved: {}",
                 s.filter.filter().describe()
@@ -970,14 +1282,16 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
             );
         }
         Asked::Rename(id) => {
-            let (set, name) = crate::collections::split_name(&typed);
-            if let Some(c) = st.views.collections.collection_mut(&id) {
-                (c.set, c.name) = (set, name);
-            } else if let Some(s) = st.views.collections.smart.iter_mut().find(|s| s.id == id) {
-                (s.set, s.name) = (set, name);
+            let (set, _) = crate::collections::split_name(&typed);
+            open_to(&mut st, &set);
+            // One that is a set's row takes the set along, and its
+            // open state.
+            if let Some((from, to)) = st.views.collections.rename(&id, &typed) {
+                tracing::info!("collection set {from} renamed to {to} with its collection");
+                let held = &mut st.views.collections_held;
+                held.open = crate::collections::sets::renamed_open(&held.open, &from, &to);
+                keep_open(&st);
             }
-            st.views.collections.sort();
-            st.views.collections.save(&id);
             let said = tr!("renamed {}", name_of(&st, &id));
             crate::panel::plate::say_done(&mut st, app, said);
         }
@@ -985,13 +1299,16 @@ fn sheet_done(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
         Asked::Version { .. } => {}
         // Answered above, before the name's sets are read.
         Asked::FilterName { .. } | Asked::FilterDelete(_) => {}
+        Asked::NewSet { .. } | Asked::RenameSet(_) | Asked::DeleteSet(_) => {}
         Asked::QueueOut { out } => {
             crate::panel::queue_view::take_out(&mut st, app, &out);
             relist_queue = true;
         }
         Asked::Delete(id) => {
             let name = name_of(&st, &id);
+            let before = st.views.collections.sets();
             if st.views.collections.delete(&id) {
+                st.views.collections.keep_after(before);
                 tracing::info!("collection {name} deleted");
                 // Its order goes with it.
                 st.views.sort.forget(&id);
@@ -1047,7 +1364,14 @@ fn key(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
         (target, frames, all_in)
     };
     match target {
-        None => ask(&mut state.borrow_mut(), app, Asked::New { add: frames }),
+        None => ask(
+            &mut state.borrow_mut(),
+            app,
+            Asked::New {
+                add: frames,
+                inside: String::new(),
+            },
+        ),
         Some(id) if all_in => {
             remove_from(state, app, worker, &id, &pairs_of(&frames));
         }
@@ -1129,6 +1453,74 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     app.set_collections(ModelRc::from(
         state.borrow().views.collections_held.rows.clone(),
     ));
+    app.set_collection_lines(ModelRc::from(
+        state.borrow().views.collections_held.lines.clone(),
+    ));
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_collection_set_toggled(move |path| {
+            if let Some(app) = app_weak.upgrade() {
+                set_toggled(&mut state.borrow_mut(), &app, &path);
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_collection_set_new_collection(move |path| {
+            if let Some(app) = app_weak.upgrade() {
+                let inside = greycard_library::collection_sets::clean(&path);
+                ask(
+                    &mut state.borrow_mut(),
+                    &app,
+                    Asked::New {
+                        add: Vec::new(),
+                        inside,
+                    },
+                );
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_collection_set_new(move |path| {
+            if let Some(app) = app_weak.upgrade() {
+                let inside = greycard_library::collection_sets::clean(&path);
+                ask(&mut state.borrow_mut(), &app, Asked::NewSet { inside });
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_collection_set_rename(move |path| {
+            if let Some(app) = app_weak.upgrade() {
+                ask(
+                    &mut state.borrow_mut(),
+                    &app,
+                    Asked::RenameSet(path.to_string()),
+                );
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_collection_set_delete(move |path| {
+            if let Some(app) = app_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                set_delete(&mut st, &app, &path);
+                show(&st, &app);
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_collection_moved_to(move |id, set| {
+            if let Some(app) = app_weak.upgrade() {
+                let mut st = state.borrow_mut();
+                moved_to(&mut st, &app, &id, &set);
+                show(&st, &app);
+            }
+        });
+    }
     app.set_collection_quick(ModelRc::from(
         state.borrow().views.collections_held.quick.clone(),
     ));
@@ -1213,7 +1605,10 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 ask(
                     &mut state.borrow_mut(),
                     &app,
-                    Asked::New { add: Vec::new() },
+                    Asked::New {
+                        add: Vec::new(),
+                        inside: String::new(),
+                    },
                 );
             }
         });
@@ -1239,6 +1634,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         app.on_collection_sheet_done(move || {
             if let Some(app) = app_weak.upgrade() {
                 sheet_done(&state, &app, &worker);
+            }
+        });
+    }
+    {
+        let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
+        app.on_frame_dropped_on_collection(move |row, id| {
+            if let Some(app) = app_weak.upgrade() {
+                dropped_on(&state, &app, &worker, row, &id);
             }
         });
     }
@@ -1271,7 +1674,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             };
             let mut st = state.borrow_mut();
             let add = frames_of(&st, &chosen_frames(&st));
-            ask(&mut st, &app, Asked::New { add });
+            ask(
+                &mut st,
+                &app,
+                Asked::New {
+                    add,
+                    inside: String::new(),
+                },
+            );
         });
     }
     {

@@ -745,6 +745,13 @@ msgstr ""
 msgid "No matching archives."
 msgstr ""
 
+#. Beside the pointer, frames dragged over a collection: let go, they go into it
+#: crates/greycard-slint/ui/app.slint
+msgid "Add {n} frame to {}"
+msgid_plural "Add {n} frames to {}"
+msgstr[0] ""
+msgstr[1] ""
+
 #. Readout menu: show only the luminance line, or all four again
 #: crates/greycard-slint/ui/app.slint
 msgid "Show L only"
@@ -951,8 +958,37 @@ msgstr ""
 msgid "smart collection"
 msgstr ""
 
+#. Spoken by a screen reader: the kind of a row in the collections list
+#: crates/greycard-slint/ui/panel/collections.slint
+msgid "collection set"
+msgstr ""
+
+#: crates/greycard-slint/ui/panel/collections.slint
+msgid "New set..."
+msgstr ""
+
+#. A collection set's menu: a new collection made inside it
+#: crates/greycard-slint/ui/panel/collections.slint
+msgid "New collection here..."
+msgstr ""
+
+#. A collection set's menu
+#: crates/greycard-slint/ui/panel/collections.slint
+msgid "Rename set..."
+msgstr ""
+
+#. A collection set's menu: its contents move up a level
+#: crates/greycard-slint/ui/panel/collections.slint
+msgid "Delete set..."
+msgstr ""
+
 #: crates/greycard-slint/ui/panel/collections.slint
 msgid "COLLECTIONS"
+msgstr ""
+
+#. A collection's menu: a new collection made inside it, as in a set
+#: crates/greycard-slint/ui/panel/collections.slint
+msgid "New collection inside..."
 msgstr ""
 
 #. A collection's menu: show it in capture order rather than hand order
@@ -6990,6 +7026,11 @@ msgstr ""
 msgid "New collection"
 msgstr ""
 
+#. The collection sheet's title, making one inside a set
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "New collection in {set}"
+msgstr ""
+
 #: crates/greycard-ui/src/panel/collections.rs
 msgid "{n} frame go into it"
 msgid_plural "{n} frames go into it"
@@ -7065,6 +7106,75 @@ msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs
 msgid "deleted {name}; no frame was touched"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "deleted the set {name}"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "deleted the set {name}; {n} collection moved up a level"
+msgid_plural "deleted the set {name}; {n} collections moved up a level"
+msgstr[0] ""
+msgstr[1] ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "moved {name} to the top level"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "moved {name} to {set}"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "New set"
+msgstr ""
+
+#. The collection sheet's title, making a set inside a set
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "New set in {set}"
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "Use slashes to nest sets (e.g., Clients/2026)."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "Rename set"
+msgstr ""
+
+#. The collection sheet, renaming a set of collections
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "Everything in it moves with it. Use slashes to nest sets."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "Its {n} collection moves up a level. No collection is deleted."
+msgid_plural "Its {n} collections move up a level. No collection is deleted."
+msgstr[0] ""
+msgstr[1] ""
+
+#. The collection sheet: a set holding only sets deleted
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "Its sets move up a level."
+msgstr ""
+
+#. The collection sheet: a set renamed to a path inside itself
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "A set cannot go inside itself."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "made the set {name}"
+msgstr ""
+
+#. The collection sheet: the set typed is there already
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "There is a set called \"{name}\" already."
+msgstr ""
+
+#: crates/greycard-ui/src/panel/collections.rs
+msgid "renamed the set to {name}"
 msgstr ""
 
 #: crates/greycard-ui/src/panel/collections.rs

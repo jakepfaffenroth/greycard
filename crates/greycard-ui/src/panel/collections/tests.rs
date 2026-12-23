@@ -482,6 +482,177 @@ fn a_drag_in_the_grid_reorders_the_collection() {
     teardown(s);
 }
 
+/// A frame dragged from the grid onto a collection's row goes into
+/// it; the selection goes when the frame is in it; a set's row or a
+/// smart one's takes nothing; and the files stay where they are.
+#[test]
+fn frames_dragged_onto_a_collection_go_into_it() {
+    let s = setup("drop-into");
+    let (app, state, worker) = (&s.app, &s.state, &s.worker);
+    let picks = made_empty(&s, "Trips/Picks");
+    show(&state.borrow(), app);
+    app.invoke_collection_set_toggled("Trips".into());
+    // A cell, by its name above the picture: a point on its picture.
+    let at = |name: &str| {
+        let e = crate::testing::cell_names(app, name)
+            .into_iter()
+            .min_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
+            .unwrap_or_else(|| panic!("no cell {name}"));
+        let (p, size) = (e.absolute_position(), e.size());
+        (p.x + size.width / 2.0, p.y + size.height + 30.0)
+    };
+    // y alone, dragged by the pointer onto Picks.
+    let y = row_of(&state.borrow(), &s.files[1]);
+    app.invoke_select(y);
+    let (yx, yy) = at("y.tif");
+    let (px, py) = middle_of(app, &picks);
+    crate::testing::drag(app, &[(yx, yy), (yx + 12.0, yy), (px, py)]);
+    land_sent(state, app, worker);
+    assert_eq!(hints(&s, &picks), ["shoot/y.tif"]);
+    assert_eq!(app.get_status(), "1 frame added to Trips/Picks");
+    assert!(s.files[1].exists());
+    // x and z chosen, the drag from z: both go.
+    let (x, z) = {
+        let st = state.borrow();
+        (
+            st.files.iter().position(|p| p == &s.files[0]).unwrap(),
+            st.files.iter().position(|p| p == &s.files[2]).unwrap(),
+        )
+    };
+    let z_row = row_of(&state.borrow(), &s.files[2]);
+    app.invoke_select(z_row);
+    state.borrow_mut().views.picked = vec![x, z];
+    app.invoke_frame_dropped_on_collection(z_row, picks.as_str().into());
+    land_sent(state, app, worker);
+    assert_eq!(
+        hints(&s, &picks),
+        ["shoot/y.tif", "shoot/x.tif", "shoot/z.tif"]
+    );
+    // A set's row is no place to drop: the pointer over it, nothing.
+    let (tx, ty) = {
+        let (p, size) =
+            crate::testing::by_key(app, "CollectionsSection::collection-row", "set:Trips");
+        (p.x + size.width / 2.0, p.y + size.height / 2.0)
+    };
+    state.borrow_mut().views.picked.clear();
+    app.invoke_select(y);
+    crate::testing::drag(app, &[(yx, yy), (yx + 12.0, yy), (tx, ty)]);
+    land_sent(state, app, worker);
+    assert_eq!(
+        hints(&s, &picks),
+        ["shoot/y.tif", "shoot/x.tif", "shoot/z.tif"]
+    );
+    // One gone since: said in the log, nothing added.
+    app.invoke_frame_dropped_on_collection(y, "gone".into());
+    teardown(s);
+}
+
+/// A drag held at the foot or the head of the collections in sight
+/// scrolls them: frames reach a collection out of sight, and so does a
+/// collection dragged up the list.
+#[test]
+fn a_drag_held_at_the_pane_s_edge_scrolls_it() {
+    use i_slint_backend_testing::{ElementHandle, mock_elapsed_time};
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let s = setup("drag-scroll");
+    let (app, state, worker) = (&s.app, &s.state, &s.worker);
+    let last = numbered_collections(&s, 60);
+    let first = state.borrow().views.collections.list[0].id.clone();
+    let (top, size) = {
+        let e = ElementHandle::find_by_element_id(app, "CollectionsSection::pane")
+            .next()
+            .expect("the collections' pane");
+        (e.absolute_position(), e.size())
+    };
+    let bottom = top.y + size.height;
+    // Where a row is now, if the pane has built it: it builds those
+    // near what is in sight. (`by_key` asks for one in the right-hand
+    // panel's sight.)
+    let row_y = |id: &str| {
+        crate::testing::all_by_id(app, "CollectionsSection::collection-row")
+            .into_iter()
+            .find(|e| crate::testing::key_of(e).as_deref() == Some(id))
+            .map(|e| e.absolute_position().y + e.size().height / 2.0)
+    };
+    let in_sight = |id: &str| row_y(id).is_some_and(|y| y > top.y && y < bottom);
+    let at = |p: (f32, f32)| slint::LogicalPosition::new(p.0, p.1);
+    let send = |e: WindowEvent| app.window().dispatch_event(e);
+    let press = |p: (f32, f32)| {
+        send(WindowEvent::PointerMoved { position: at(p) });
+        send(WindowEvent::PointerPressed {
+            position: at(p),
+            button: PointerEventButton::Left,
+        });
+    };
+    // Held three seconds, past the scroll's end (60 rows take under
+    // two).
+    let hold = |p: (f32, f32)| {
+        send(WindowEvent::PointerMoved { position: at(p) });
+        for _ in 0..200 {
+            mock_elapsed_time(std::time::Duration::from_millis(16));
+        }
+    };
+    let foot = (top.x + size.width / 2.0, bottom - 4.0);
+    let head = (foot.0, top.y + 3.0);
+    assert!(!in_sight(&last), "the last collection starts out of sight");
+
+    // y's cell dragged to the pane's foot and held: the list scrolls
+    // to its end. Which row a release there would take is not checked
+    // here: the test's backend draws no frames, and what is under a
+    // still pointer is worked out only as something reads it. The drop
+    // itself is `frames_dragged_onto_a_collection_go_into_it`'s.
+    let y = row_of(&state.borrow(), &s.files[1]);
+    app.invoke_select(y);
+    land_sent(state, app, worker);
+    let cell = {
+        let e = crate::testing::cell_names(app, "y.tif")
+            .into_iter()
+            .min_by(|a, b| a.absolute_position().y.total_cmp(&b.absolute_position().y))
+            .expect("y's cell");
+        let (p, size) = (e.absolute_position(), e.size());
+        (p.x + size.width / 2.0, p.y + size.height + 30.0)
+    };
+    press(cell);
+    send(WindowEvent::PointerMoved {
+        position: at((cell.0 + 12.0, cell.1)),
+    });
+    hold(foot);
+    assert!(in_sight(&last), "scrolled to the last collection");
+    crate::testing::press(app, slint::platform::Key::Escape);
+    send(WindowEvent::PointerReleased {
+        position: at(foot),
+        button: PointerEventButton::Left,
+    });
+    land_sent(state, app, worker);
+
+    // Scrolled to its end now: the last collection dragged to the
+    // pane's head and held, and the list scrolls back up under it.
+    assert!(!in_sight(&first), "the first collection is out of sight");
+    let from = (foot.0, row_y(&last).unwrap());
+    press(from);
+    send(WindowEvent::PointerMoved {
+        position: at((from.0, from.1 - 12.0)),
+    });
+    hold(head);
+    assert!(in_sight(&first), "scrolled back to the first collection");
+    send(WindowEvent::PointerReleased {
+        position: at(head),
+        button: PointerEventButton::Left,
+    });
+    // Let go at the top level, where it was: nothing moved.
+    assert_eq!(
+        state
+            .borrow()
+            .views
+            .collections
+            .collection(&last)
+            .unwrap()
+            .set,
+        ""
+    );
+    teardown(s);
+}
+
 /// The lightbox over a collection lays its tiles out in the
 /// collection's own order, not the frames' time or name.
 #[test]
@@ -2408,5 +2579,344 @@ fn a_frame_taken_out_of_another_collection_moves_nothing() {
     assert_eq!(state.borrow().views.view, View::Collection { id });
     assert_eq!(shoot_names(&state.borrow()).len(), 5);
     assert_eq!(on_screen(&state.borrow()), "y.tif");
+    teardown(s);
+}
+
+/// The pane's tree as words: a set `+path` or `-path`, a collection
+/// by its name, indented by its depth.
+fn lines(app: &App) -> Vec<String> {
+    let rows = app.get_collection_lines();
+    (0..rows.row_count())
+        .map(|r| rows.row_data(r).unwrap())
+        .map(|l| {
+            let pad = "  ".repeat(l.depth as usize);
+            if l.is_set {
+                format!("{pad}{}{}", if l.expanded { '+' } else { '-' }, l.path)
+            } else {
+                format!("{pad}{}", l.chip.name)
+            }
+        })
+        .collect()
+}
+
+/// A collection made by name, written, its id.
+fn made_empty(s: &Setup, typed: &str) -> String {
+    let mut st = s.state.borrow_mut();
+    let c = Collection::new(typed);
+    let id = c.id.clone();
+    st.views.collections.list.push(c);
+    st.views.collections.sort();
+    st.views.collections.save(&id);
+    id
+}
+
+fn set_on_disk(s: &Setup, id: &str) -> String {
+    file_of(s, id)["set"].as_str().unwrap().to_string()
+}
+
+/// The middle of a set's row in the pane.
+fn set_middle(app: &App, path: &str) -> (f32, f32) {
+    middle_of(app, &format!("set:{path}"))
+}
+
+#[test]
+fn the_pane_draws_sets_that_open_and_shut_and_keep_their_state() {
+    let s = setup("set-tree");
+    let (app, state) = (&s.app, &s.state);
+    made_empty(&s, "Clients/2026/Cover");
+    made_empty(&s, "Loose");
+    show(&state.borrow(), app);
+    assert_eq!(lines(app), ["-Clients", "Loose"]);
+    // A click on the set's row opens it; on its triangle too.
+    let (x, y) = set_middle(app, "Clients");
+    click(app, x, y);
+    assert_eq!(lines(app), ["+Clients", "  -Clients/2026", "Loose"]);
+    app.invoke_collection_set_toggled("Clients/2026".into());
+    assert_eq!(
+        lines(app),
+        ["+Clients", "  +Clients/2026", "    Cover", "Loose"]
+    );
+    let open: Vec<String> = state
+        .borrow()
+        .views
+        .collections_held
+        .open
+        .iter()
+        .cloned()
+        .collect();
+    assert_eq!(open, ["Clients", "Clients/2026"]);
+    // Shut, the set under it stays open for the next time.
+    app.invoke_collection_set_toggled("Clients".into());
+    assert_eq!(lines(app), ["-Clients", "Loose"]);
+    app.invoke_collection_set_toggled("Clients".into());
+    assert_eq!(lines(app)[2], "    Cover");
+    // The flat list the strip's menu reads is as it was.
+    assert_eq!(app.get_collections().row_count(), 2);
+    teardown(s);
+}
+
+#[test]
+fn a_collection_dragged_onto_a_set_takes_it_as_its_set() {
+    let s = setup("set-drag");
+    let (app, state) = (&s.app, &s.state);
+    let acme = made_empty(&s, "Acme");
+    made_empty(&s, "Zed");
+    state
+        .borrow_mut()
+        .views
+        .collections
+        .new_set("Clients")
+        .unwrap();
+    show(&state.borrow(), app);
+    assert_eq!(lines(app), ["-Clients", "Acme", "Zed"]);
+    let (ax, ay) = middle_of(app, &acme);
+    let (_, fy) = set_middle(app, "Clients");
+    crate::testing::drag(app, &[(ax, ay), (ax, ay - 10.0), (ax, fy)]);
+    assert_eq!(set_on_disk(&s, &acme), "Clients");
+    // The set it went into opened to show it.
+    assert_eq!(lines(app), ["+Clients", "  Acme", "Zed"]);
+    // And out again, onto a row at the top level.
+    let (ax, ay) = middle_of(app, &acme);
+    let (_, zy) = middle_of(app, &made_id(&s, "Zed"));
+    crate::testing::drag(app, &[(ax, ay), (ax, ay + 10.0), (ax, zy)]);
+    assert_eq!(set_on_disk(&s, &acme), "");
+    // The set it left stays, empty.
+    assert_eq!(lines(app), ["+Clients", "Acme", "Zed"]);
+    // A drag that is only a click opens it rather than moving it.
+    let (ax, ay) = middle_of(app, &acme);
+    crate::testing::drag(app, &[(ax, ay), (ax, ay + 2.0)]);
+    land_sent(state, app, &s.worker);
+    assert_eq!(state.borrow().views.view.collection(), Some(acme.as_str()));
+    teardown(s);
+}
+
+fn made_id(s: &Setup, name: &str) -> String {
+    s.state
+        .borrow()
+        .views
+        .collections
+        .list
+        .iter()
+        .find(|c| c.name == name)
+        .unwrap()
+        .id
+        .clone()
+}
+
+/// A name typed in a set's sheet is inside that set, and a path
+/// typed there nests inside it.
+#[test]
+fn a_path_typed_in_a_set_s_sheet_nests_inside_it() {
+    let s = setup("set-typed-path");
+    let (app, state) = (&s.app, &s.state);
+    made_empty(&s, "Projects/Old");
+    show(&state.borrow(), app);
+    app.invoke_collection_set_new_collection("Projects".into());
+    app.set_collection_sheet_name("2027/Japan".into());
+    app.invoke_collection_sheet_done();
+    let japan = made_id(&s, "Japan");
+    assert_eq!(set_on_disk(&s, &japan), "Projects/2027");
+    app.invoke_collection_set_new("Projects".into());
+    app.set_collection_sheet_name("Clients/Acme".into());
+    app.invoke_collection_sheet_done();
+    assert!(
+        state
+            .borrow()
+            .views
+            .collections
+            .sets()
+            .iter()
+            .any(|p| p == "Projects/Clients/Acme")
+    );
+    teardown(s);
+}
+
+#[test]
+fn the_set_menu_makes_renames_and_deletes_sets() {
+    let s = setup("set-menu");
+    let (app, state) = (&s.app, &s.state);
+    let cover = made_empty(&s, "Clients/2026/Cover");
+    show(&state.borrow(), app);
+    // New set..., in Clients: typed inside it, the field empty.
+    app.invoke_collection_set_new("Clients".into());
+    assert_eq!(app.get_collection_sheet_name(), "");
+    assert_eq!(app.get_collection_sheet_title(), "New set in Clients");
+    app.set_collection_sheet_name("Acme".into());
+    app.invoke_collection_sheet_done();
+    assert!(!app.get_collection_sheet_open());
+    assert_eq!(
+        lines(app),
+        ["+Clients", "  -Clients/2026", "  -Clients/Acme"]
+    );
+    // One there already: said, and the sheet stays.
+    app.invoke_collection_set_new("".into());
+    app.set_collection_sheet_name("Clients".into());
+    app.invoke_collection_sheet_done();
+    assert!(app.get_collection_sheet_open());
+    assert!(!app.get_collection_sheet_error().is_empty());
+    app.set_collection_sheet_open(false);
+    state.borrow_mut().views.collections_held.asked = None;
+    // New collection here...: named inside the set, the field empty.
+    app.invoke_collection_set_new_collection("Clients/Acme".into());
+    assert_eq!(app.get_collection_sheet_name(), "");
+    assert_eq!(
+        app.get_collection_sheet_title(),
+        "New collection in Clients/Acme"
+    );
+    app.set_collection_sheet_name("Prints".into());
+    app.invoke_collection_sheet_done();
+    let prints = made_id(&s, "Prints");
+    assert_eq!(set_on_disk(&s, &prints), "Clients/Acme");
+    // Its set opened to show it.
+    assert!(lines(app).contains(&"    Prints".to_string()));
+    // Rename set...: everything under it moves, the open state too.
+    app.invoke_collection_set_toggled("Clients/2026".into());
+    app.invoke_collection_set_rename("Clients".into());
+    assert_eq!(app.get_collection_sheet_name(), "Clients");
+    app.set_collection_sheet_name("Work".into());
+    app.invoke_collection_sheet_done();
+    assert_eq!(set_on_disk(&s, &cover), "Work/2026");
+    assert_eq!(set_on_disk(&s, &prints), "Work/Acme");
+    assert_eq!(
+        lines(app),
+        [
+            "+Work",
+            "  +Work/2026",
+            "    Cover",
+            "  +Work/Acme",
+            "    Prints"
+        ]
+    );
+    // Delete set... on one that holds collections asks first; its
+    // contents move up a level and no collection is deleted.
+    app.invoke_collection_set_delete("Work".into());
+    assert!(app.get_collection_sheet_open());
+    app.invoke_collection_sheet_done();
+    assert_eq!(set_on_disk(&s, &cover), "2026");
+    assert_eq!(set_on_disk(&s, &prints), "Acme");
+    assert_eq!(state.borrow().views.collections.list.len(), 2);
+    // An empty one goes at once.
+    state
+        .borrow_mut()
+        .views
+        .collections
+        .new_set("Empty")
+        .unwrap();
+    app.invoke_collection_set_delete("Empty".into());
+    assert!(!app.get_collection_sheet_open());
+    assert!(!state.borrow().views.collections.sets().contains("Empty"));
+    teardown(s);
+}
+
+#[test]
+fn a_set_row_carries_the_frames_of_its_collections_each_once() {
+    let s = setup("set-totals");
+    let (app, state) = (&s.app, &s.state);
+    let cover = made_empty(&s, "Clients/2026/Cover");
+    let acme = made_empty(&s, "Clients/Acme");
+    made_empty(&s, "Later/Empty");
+    {
+        let mut st = state.borrow_mut();
+        let store = &mut st.views.collections;
+        let r = |hash: &str| crate::collections::Reference {
+            hash: hash.into(),
+            hint: format!("{hash}.ARW"),
+            version: None,
+        };
+        // `a` in both: once in Clients.
+        for (id, refs) in [(&cover, [r("a"), r("b")]), (&acme, [r("a"), r("c")])] {
+            store.list.iter_mut().find(|c| &c.id == id).unwrap().refs = refs.to_vec();
+        }
+    }
+    show(&state.borrow(), app);
+    let totals = |app: &App| -> Vec<(String, i32)> {
+        let rows = app.get_collection_lines();
+        (0..rows.row_count())
+            .map(|r| rows.row_data(r).unwrap())
+            .filter(|l| l.is_set)
+            .map(|l| (l.path.to_string(), l.chip.count))
+            .collect()
+    };
+    assert_eq!(
+        totals(app),
+        [("Clients".to_string(), 3), ("Later".to_string(), 0)]
+    );
+    app.invoke_collection_set_toggled("Clients".into());
+    assert_eq!(
+        totals(app),
+        [
+            ("Clients".to_string(), 3),
+            ("Clients/2026".to_string(), 2),
+            ("Later".to_string(), 0),
+        ]
+    );
+    teardown(s);
+}
+
+/// A collection named as a set (Clients beside the set Clients) is
+/// that set's row: a click opens it, its triangle folds it, its menu
+/// makes a collection inside it, a rename carries the set, and a
+/// delete leaves the set.
+#[test]
+fn a_collection_that_is_a_set_s_row_holds_collections() {
+    let s = setup("set-own");
+    let (app, state) = (&s.app, &s.state);
+    let clients = made_empty(&s, "Clients");
+    let acme = made_empty(&s, "Clients/Acme");
+    show(&state.borrow(), app);
+    assert_eq!(lines(app), ["-Clients"]);
+    let row = app.get_collection_lines().row_data(0).unwrap();
+    assert!(row.is_set);
+    assert_eq!(
+        (row.chip.id.as_str(), row.chip.name.as_str()),
+        (clients.as_str(), "Clients")
+    );
+    // A click opens the collection, not the set.
+    let (x, y) = set_middle(app, "Clients");
+    click(app, x, y);
+    land_sent(state, app, &s.worker);
+    assert_eq!(
+        state.borrow().views.view.collection(),
+        Some(clients.as_str())
+    );
+    assert_eq!(lines(app), ["-Clients"]);
+    // It does not drag.
+    crate::testing::drag(app, &[(x, y), (x, y + 10.0), (x, y + 60.0)]);
+    assert_eq!(set_on_disk(&s, &clients), "");
+    app.invoke_collection_set_toggled("Clients".into());
+    assert_eq!(lines(app), ["+Clients", "  Acme"]);
+    // New collection inside..., from a collection's menu: typed under
+    // its own path, and it becomes a set's row.
+    let path = app.get_collection_lines().row_data(1).unwrap().path;
+    assert_eq!(path, "Clients/Acme");
+    app.invoke_collection_set_new_collection(path);
+    assert_eq!(app.get_collection_sheet_name(), "");
+    app.set_collection_sheet_name("Prints".into());
+    app.invoke_collection_sheet_done();
+    let prints = made_id(&s, "Prints");
+    assert_eq!(set_on_disk(&s, &prints), "Clients/Acme");
+    assert_eq!(lines(app), ["+Clients", "  +Clients/Acme", "    Prints"]);
+    // Renamed, it takes its set along, open as it was.
+    app.invoke_collection_rename(clients.as_str().into());
+    assert_eq!(app.get_collection_sheet_name(), "Clients");
+    app.set_collection_sheet_name("Work".into());
+    app.invoke_collection_sheet_done();
+    assert_eq!(set_on_disk(&s, &acme), "Work");
+    assert_eq!(set_on_disk(&s, &prints), "Work/Acme");
+    assert_eq!(lines(app), ["+Work", "  +Work/Acme", "    Prints"]);
+    // Deleted, it goes alone: the set stays, a plain one.
+    app.invoke_collection_delete(clients.as_str().into());
+    app.invoke_collection_sheet_done();
+    assert!(
+        state
+            .borrow()
+            .views
+            .collections
+            .collection(&clients)
+            .is_none()
+    );
+    assert_eq!(lines(app), ["+Work", "  +Work/Acme", "    Prints"]);
+    let row = app.get_collection_lines().row_data(0).unwrap();
+    assert!(row.chip.id.is_empty());
     teardown(s);
 }
