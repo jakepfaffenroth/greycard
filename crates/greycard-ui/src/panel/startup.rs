@@ -1054,6 +1054,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                 crate::collections::Store::load(crate::collections::Store::dir_beside(path));
             crate::panel::collections::carry_recent(&mut st, &remembered.recent_collections);
             crate::panel::collections::show(&st, &app);
+            // The keyword libraries, and the keywords used last.
+            crate::panel::keyword_library::load(&mut st, path);
             // The stacks, in their folder among the collections.
             st.views.stacks = crate::stacks::Store::load(greycard_library::stacks::dir_in(
                 &crate::collections::Store::dir_beside(path),

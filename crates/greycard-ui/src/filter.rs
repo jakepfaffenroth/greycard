@@ -41,7 +41,7 @@ use std::path::Path;
 
 use greycard_edit::meta::{Flag, Label, Meta, STARS};
 pub use greycard_library::filter::Facet;
-use greycard_library::filter::{Cmp, NumberField, ParseError, Term};
+use greycard_library::filter::{Cmp, NumberField, ParseError, Term, spans};
 
 use crate::i18n::text;
 use crate::tr;
@@ -391,31 +391,6 @@ pub fn ranged(facet: Facet) -> Option<NumberField> {
     RANGED.iter().find(|(f, _)| *f == facet).map(|(_, n)| *n)
 }
 
-/// The tokens of a filter's text by their byte spans, split as
-/// [`greycard_library::filter::tokens`] splits them: on whitespace
-/// outside double quotes.
-fn spans(text: &str) -> Vec<(usize, usize)> {
-    let mut out = Vec::new();
-    let mut start = None;
-    let mut quoted = false;
-    for (i, c) in text.char_indices() {
-        if c == '"' {
-            quoted = !quoted;
-            start.get_or_insert(i);
-        } else if c.is_whitespace() && !quoted {
-            if let Some(s) = start.take() {
-                out.push((s, i));
-            }
-        } else {
-            start.get_or_insert(i);
-        }
-    }
-    if let Some(s) = start {
-        out.push((s, text.len()));
-    }
-    out
-}
-
 /// A token of the text as a bound on `field`: its test and value. A
 /// `!=` is no bound and is left alone, as is anything else.
 fn bound_on(token: &str, field: NumberField) -> Option<(Cmp, f64)> {
@@ -718,6 +693,20 @@ impl Filter {
     /// The chips of one facet held out.
     pub fn held_out(&self, facet: Facet) -> &[String] {
         &self.not_facets[facet_slot(facet)]
+    }
+
+    /// Keyword `from`, and everything under it, changed to `to` in what
+    /// this asks, as [`Saved::rename_keyword`] changes a kept one.
+    pub fn rename_keyword(&mut self, from: &str, to: &str) -> bool {
+        let mut saved = Saved::of(self);
+        let any = saved.rename_keyword(from, to);
+        if any {
+            let at = facet_slot(Facet::Keyword);
+            self.facets[at] = kept(&saved.facets, Facet::Keyword);
+            self.not_facets[at] = kept(&saved.not_facets, Facet::Keyword);
+            self.text = saved.text;
+        }
+        any
     }
 
     /// Press a facet's chip: on if it was off, off if it was on or

@@ -3,8 +3,9 @@
 // (`panel/words.rs`).
 
 import { Theme } from "../theme.slint";
-import { KeywordChip } from "../structs.slint";
-import { Section, Typing, Folds, TextField } from "../controls.slint";
+import { KeywordChip, RecentKeyword } from "../structs.slint";
+import { Section, Typing, Folds, TextField, NameTip } from "../controls.slint";
+import { KeywordTree } from "../stores/keywords.slint";
 
 // A keyword on the selection: the word, and a cross that takes it off
 // every frame. One that only some of the frames carry is dimmed, and
@@ -63,6 +64,58 @@ component WordChip inherits Rectangle {
                 clicked => { root.removed(); }
             }
         }
+    }
+}
+
+// A keyword used lately, by its own name with the whole path at the
+// pointer: a click puts it on every frame chosen, or takes it off when
+// all of them have it.
+component RecentButton inherits Rectangle {
+    in property <RecentKeyword> keyword;
+    in property <bool> enabled;
+    callback pressed();
+    border-radius: Theme.radius-sm;
+    border-width: 1px;
+    border-color: root.keyword.state == 2 ? Theme.accent : Theme.border;
+    background: root.keyword.state == 2 ? Theme.accent.with-alpha(0.22)
+        : area.has-hover ? Theme.hover : Theme.raised;
+    opacity: root.enabled ? 1 : 0.5;
+    accessible-role: button;
+    accessible-label: root.keyword.path;
+    accessible-checkable: true;
+    accessible-checked: root.keyword.state != 0;
+    accessible-enabled: root.enabled;
+    accessible-action-default => { if (root.enabled) { root.pressed(); } }
+    word := Text {
+        accessible-role: none;
+        x: Theme.space-1;
+        width: parent.width - 2 * Theme.space-1;
+        height: 100%;
+        text: root.keyword.name;
+        // On some of the frames: dimmed, as its chip is.
+        color: root.keyword.state == 1 ? Theme.text-muted : Theme.text;
+        font-size: Theme.font-xs;
+        horizontal-alignment: center;
+        vertical-alignment: center;
+        overflow: elide;
+    }
+    area := TouchArea {
+        property <int> downs;
+        enabled: root.enabled;
+        mouse-cursor: MouseCursor.pointer;
+        pointer-event(e) => { if (e.kind == PointerEventKind.down) { self.downs += 1; } }
+        clicked => { root.pressed(); }
+    }
+    NameTip {
+        width: 100%;
+        height: 100%;
+        name: root.keyword.path;
+        cut: root.keyword.path != root.keyword.name || word.preferred-width > word.width;
+        row-hover: area.has-hover;
+        hover: area.has-hover;
+        pointer-x: area.mouse-x;
+        pointer-y: area.mouse-y;
+        downs: area.downs;
     }
 }
 
@@ -243,6 +296,30 @@ export component KeywordsSection inherits Section {
                     clicked => { root.take(i); keyword-field.focus(); }
                 }
             }
+        }
+    }
+    if KeywordTree.recent.length > 0: Text {
+        // KEYWORDS section: over the keywords used last
+        text: @tr("Recent");
+        height: Theme.control-height - 4px;
+        color: Theme.text-secondary;
+        font-size: Theme.font-xs;
+        vertical-alignment: bottom;
+    }
+    if KeywordTree.recent.length > 0: Rectangle { height: Theme.space-1; }
+    if KeywordTree.recent.length > 0: recent-grid := Rectangle {
+        property <length> gap: Theme.space-1;
+        property <length> cell-height: Theme.control-height - 4px;
+        property <int> lines: ceil(KeywordTree.recent.length / 3);
+        height: self.lines * self.cell-height + (self.lines - 1) * self.gap;
+        for keyword[i] in KeywordTree.recent: RecentButton {
+            width: (recent-grid.width - 2 * recent-grid.gap) / 3;
+            height: recent-grid.cell-height;
+            x: mod(i, 3) * (self.width + recent-grid.gap);
+            y: floor(i / 3) * (self.height + recent-grid.gap);
+            keyword: keyword;
+            enabled: root.frame-meta-on;
+            pressed => { KeywordTree.recent-pressed(keyword.word, keyword.state); root.focus-keys(); }
         }
     }
     if root.set-count > 1: Text {

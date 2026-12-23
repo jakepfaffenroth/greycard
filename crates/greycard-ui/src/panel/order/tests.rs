@@ -104,10 +104,13 @@ fn a_new_section_lands_after_its_first_order_neighbor() {
 /// it straight under METADATA, wherever that was dragged.
 #[test]
 fn keywords_follow_metadata_in_an_order_saved_before_them() {
-    assert_eq!(first_of("cull"), ["view", "metadata", "keywords"]);
+    assert_eq!(
+        first_of("cull"),
+        ["view", "metadata", "keywords", "keyword-library"]
+    );
     assert_eq!(
         reconcile(first_of("cull"), &names_of(&["metadata", "view"])),
-        names_of(&["metadata", "keywords", "view"])
+        names_of(&["metadata", "keywords", "keyword-library", "view"])
     );
 }
 

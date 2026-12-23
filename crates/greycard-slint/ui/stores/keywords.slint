@@ -1,0 +1,54 @@
+// The keywords' recent grid and tree, which Rust owns
+// (`panel/keyword_library.rs`). KEYWORDS and KEYWORD LIBRARY stand in
+// three places (Develop's Info tab, the Loupe's panel, and beside the
+// grid) and read and call back through this global, so all show one
+// tree.
+
+import { KeywordRow, RecentKeyword, SectionAdd } from "../structs.slint";
+
+export global KeywordTree {
+    /// The keywords last put on frames, the latest first, nine at most.
+    in property <[RecentKeyword]> recent;
+    /// The tree's rows as they show: a folded parent's are left out.
+    in property <[KeywordRow]> rows;
+    /// Said where there are no rows.
+    in property <string> none-text;
+    /// The keyword libraries, and the one shown; none for every keyword.
+    in property <[string]> libraries;
+    in property <string> library;
+    /// The commands under the libraries in the header's menu.
+    in property <[SectionAdd]> commands;
+    /// What is typed in the Find a keyword field.
+    in-out property <string> find;
+
+    /// The section opened: its rows are not kept up while it is folded.
+    callback wanted();
+    /// A recent keyword pressed: it, and how many of the frames have it.
+    callback recent-pressed(string, int);
+    /// A row's box pressed, by its path, with its state.
+    callback toggled(string, int);
+    callback folded(string);
+    callback find-edited(string);
+    callback show-frames(string);
+    callback rename(string);
+    /// A keyword dropped on another, or at the top level (empty).
+    callback moved(string, string);
+    /// A library picked by its place; -1 for every keyword.
+    callback library-picked(int);
+    callback command(string);
+    /// A new keyword wanted in the library, under this one.
+    callback new-keyword(string);
+    callback library-remove(string);
+    callback library-add(string, string);
+
+    /// The sheet: a name asked for, or a question.
+    in-out property <bool> sheet-open;
+    in property <string> sheet-title;
+    in property <string> sheet-note;
+    in property <string> sheet-verb;
+    in property <bool> sheet-asks-name;
+    in-out property <string> sheet-name;
+    in property <string> sheet-error;
+    callback sheet-edited(string);
+    callback sheet-done();
+}

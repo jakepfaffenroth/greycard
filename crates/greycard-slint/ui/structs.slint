@@ -415,6 +415,31 @@ export struct KeywordChip {
     all: bool,
 }
 
+/// A keyword last put on frames: its own name, its whole path as it
+/// reads, the word as the meta keeps it, and whether none (0), some
+/// (1), or all (2) of the frames chosen have it.
+export struct RecentKeyword {
+    name: string,
+    path: string,
+    word: string,
+    state: int,
+}
+
+/// A row of the keyword tree: the keyword's path as the meta keeps it
+/// and as it reads, its own name, how many are over it, how many frames
+/// have it or anything under it, `state` as a recent keyword's, and
+/// whether it has keywords under it and shows them.
+export struct KeywordRow {
+    path: string,
+    shown: string,
+    name: string,
+    depth: int,
+    count: int,
+    state: int,
+    children: bool,
+    expanded: bool,
+}
+
 /// The METADATA section's text fields, one text each, in the order of
 /// `meta::Text::ALL`: what the selection shares, or what is typed.
 export struct FrameTexts {

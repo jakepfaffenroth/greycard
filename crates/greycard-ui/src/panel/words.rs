@@ -226,6 +226,7 @@ pub(crate) fn show_frame_words(st: &State, app: &App) {
     if !same {
         app.set_frame_keywords(ModelRc::new(VecModel::from(chips)));
     }
+    crate::panel::keyword_library::show(st, app);
 }
 
 /// The texts left pending sent, on the next turn of the event loop.
@@ -442,11 +443,32 @@ fn learn(st: &State, words: &[String]) {
     }
 }
 
+/// A keyword renamed on every frame, in the vocabulary in hand.
+pub(crate) fn renamed(st: &State, from: &str, to: &str) {
+    let mut kept = st.views.words.borrow_mut();
+    let Some(vocabulary) = kept.vocabulary.take() else {
+        return;
+    };
+    let mut out: Vec<Word> = Vec::with_capacity(vocabulary.len());
+    for mut word in vocabulary {
+        if let Some(moved) = greycard_library::keywords::moved(&word.spelling, from, to) {
+            word.folded = meta::fold(&moved);
+            word.spelling = moved;
+        }
+        match out.iter_mut().find(|w| w.folded == word.folded) {
+            Some(same) => same.count += word.count,
+            None => out.push(word),
+        }
+    }
+    kept.vocabulary = Some(out);
+}
+
 /// The keywords to offer for `typed`, the start of a word: the
 /// vocabulary's words that begin with it under [`meta::fold`], and
 /// then the paths with a part under it that begins with it, so `sk`
 /// offers `Places/Scotland/Skye`; within each, the most held first.
 /// None that every frame shown has already, at most [`OFFERED`].
+/// The open keyword library's come after those the frames have.
 /// Nothing for nothing typed. In memory: no query per key.
 pub(crate) fn completions(st: &State, typed: &str) -> Vec<String> {
     let typed = meta::fold(typed);
@@ -455,11 +477,27 @@ pub(crate) fn completions(st: &State, typed: &str) -> Vec<String> {
     }
     want_vocabulary(st);
     let words = st.views.words.borrow();
+    let known: HashSet<&str> = words
+        .vocabulary
+        .iter()
+        .flatten()
+        .map(|w| w.folded.as_str())
+        .collect();
+    let listed: Vec<Word> = crate::panel::keyword_library::offered(st)
+        .into_iter()
+        .map(|spelling| Word {
+            folded: meta::fold(&spelling),
+            spelling,
+            count: 0,
+        })
+        .filter(|w| !known.contains(w.folded.as_str()))
+        .collect();
     let open = || {
         words
             .vocabulary
             .iter()
             .flatten()
+            .chain(&listed)
             .filter(|w| !words.on_all.contains(&w.folded))
     };
     let below = |w: &&Word| {
@@ -495,10 +533,30 @@ fn offer(st: &State, app: &App, typed: &str) {
     app.set_keyword_completions(ModelRc::new(VecModel::from(offered)));
 }
 
+/// `words` onto the selection, into the vocabulary, and first among
+/// the recent ones.
+pub(crate) fn add_words(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, words: Vec<String>) {
+    {
+        let st = state.borrow();
+        if !chosen_frames(&st).is_empty() {
+            crate::panel::keyword_library::used(&st, &words);
+        }
+    }
+    put_on(state, app, worker, words);
+    // Said again when no frame moved: the recent ones did.
+    crate::panel::keyword_library::show(&state.borrow(), app);
+}
+
 /// `words` onto the selection, and into the vocabulary.
-fn add_words(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, words: Vec<String>) {
+pub(crate) fn put_on(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, words: Vec<String>) {
     learn(&state.borrow(), &words);
     meta_on_selection(state, app, worker, Change::AddKeywords(words));
+}
+
+/// `word` off the selection.
+pub(crate) fn take_off(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, word: &str) {
+    unlearn(&state.borrow(), word);
+    meta_on_selection(state, app, worker, Change::RemoveKeyword(word.into()));
 }
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
@@ -548,8 +606,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
         app.on_keyword_removed(move |word| {
             if let Some(app) = app_weak.upgrade() {
-                unlearn(&state.borrow(), &word);
-                meta_on_selection(&state, &app, &worker, Change::RemoveKeyword(word.into()));
+                take_off(&state, &app, &worker, &word);
             }
         });
     }

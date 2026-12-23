@@ -79,6 +79,9 @@ pub(crate) struct Views {
     /// The Date column's years and months shown open, by key ("2026",
     /// "2026-04").
     pub(crate) date_open: std::collections::HashSet<String>,
+    /// The Keyword column's parents shown open, by key ("places",
+    /// "places/scotland").
+    pub(crate) keyword_open: std::collections::HashSet<String>,
     /// The filters saved under a name (`panel::filter_presets`).
     pub(crate) filter_saved: crate::panel::filter_presets::Store,
     /// The library index's thread, which indexes the open folder and
@@ -242,4 +245,6 @@ pub(crate) struct Views {
     /// the fields are put out wherever the badges are, from a state
     /// that is only read there.
     pub(crate) words: std::cell::RefCell<panel::words::Words>,
+    /// The KEYWORD LIBRARY section's tree, and the recent keywords.
+    pub(crate) keywords: std::cell::RefCell<panel::keyword_library::Keywords>,
 }

@@ -1,4 +1,4 @@
-import { PopMenu, PopItem } from "menu.slint";
+import { PopMenu, PopItem, PopLine } from "menu.slint";
 import { Theme } from "../theme.slint";
 import { SectionAdd } from "../structs.slint";
 import { Folds, SectionDrag, SliderKeys, Typing } from "globals.slint";
@@ -76,6 +76,15 @@ export component Section inherits VerticalLayout {
     // Remains accessible while the section is collapsed. Hidden when empty.
     in property <[SectionAdd]> adds;
     callback add-chosen(string);
+    // What the section shows, where it can show one of several: its
+    // name stands in the menu's button in place of the +, and the
+    // menu lists them over the entries above. `choice-first` is the
+    // one that is always there, picked as -1; the rest by their place.
+    in property <string> choice;
+    in property <string> choice-first;
+    in property <[string]> choices;
+    in property <string> choice-tip;
+    callback choice-picked(int);
     // The action as a button, ringed as the body's buttons are and in
     // the keys' walk with them, ahead of the body's: for one that
     // belongs with the body's controls. It follows the title, not the
@@ -433,20 +442,34 @@ export component Section inherits VerticalLayout {
                 }
             }
             if root.adds.length > 0: add-button := Rectangle {
-                width: Theme.icon + 10px + 2 * Theme.space-1;
+                width: root.choice != "" ? min(110px, chosen.preferred-width + 10px + 3 * Theme.space-1)
+                    : Theme.icon + 10px + 2 * Theme.space-1;
                 border-radius: Theme.radius-sm;
                 background: add-area.pressed ? Theme.head-control-pressed : add-area.has-hover ? Theme.head-control : transparent;
                 animate background { duration: Theme.quick; }
                 accessible-role: button;
                 // Spoken: a section header's menu of what it adds, imports or saves
-                accessible-label: @tr("Add to {}", root.title);
+                accessible-label: root.choice != "" ? root.choice-tip : @tr("Add to {}", root.title);
+                accessible-value: root.choice;
                 accessible-action-default => { add-menu.open(0, self.height); }
                 HorizontalLayout {
                     padding-left: Theme.space-1;
                     padding-right: Theme.space-1;
                     spacing: 1px;
-                    alignment: center;
-                    Image {
+                    alignment: root.choice != "" ? stretch : center;
+                    chosen := Text {
+                        visible: root.choice != "";
+                        // Said by its button.
+                        accessible-role: none;
+                        text: root.choice;
+                        color: add-area.has-hover ? Theme.text : Theme.text-secondary;
+                        font-size: Theme.font-xs;
+                        vertical-alignment: center;
+                        overflow: elide;
+                        min-width: 0px;
+                        horizontal-stretch: root.choice != "" ? 1 : 0;
+                    }
+                    if root.choice == "": Image {
                         source: @image-url("../icons/plus.svg");
                         colorize: add-area.has-hover ? Theme.text : Theme.text-secondary;
                         width: Theme.icon;
@@ -463,11 +486,24 @@ export component Section inherits VerticalLayout {
                 }
                 add-area := TipArea {
                     // A section header's + button, at the pointer
-                    words: @tr("Add, import, or save");
+                    words: root.choice != "" ? root.choice-tip : @tr("Add, import, or save");
                     mouse-cursor: MouseCursor.pointer;
                     clicked => { add-menu.open(0, parent.height); }
                 }
                 add-menu := PopMenu {
+                    if root.choice != "": PopItem {
+                        text: root.choice-first;
+                        checkable: true;
+                        checked: root.choice == root.choice-first;
+                        activated => { root.choice-picked(-1); }
+                    }
+                    for name[i] in root.choices: PopItem {
+                        text: name;
+                        checkable: true;
+                        checked: root.choice == name;
+                        activated => { root.choice-picked(i); }
+                    }
+                    if root.choice != "": PopLine { }
                     for a in root.adds: PopItem {
                         text: a.text;
                         enabled: a.enabled;

@@ -30,6 +30,7 @@ pub(crate) mod go_to_folder;
 pub(crate) mod handed;
 pub(crate) mod history;
 pub(crate) mod import;
+pub(crate) mod keyword_library;
 pub(crate) mod landscape;
 pub(crate) mod lens_blur;
 pub(crate) mod lightroom;

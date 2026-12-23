@@ -486,6 +486,113 @@ pub struct Saved {
     pub not_facets: std::collections::BTreeMap<String, Vec<String>>,
 }
 
+impl Saved {
+    /// Keyword `from`, and everything under it, changed to `to` in what
+    /// this asks: its chips on and held out, and its text
+    /// ([`text_renamed`]). False when it asks nothing of them.
+    pub fn rename_keyword(&mut self, from: &str, to: &str) -> bool {
+        let mut any = false;
+        for (field, values) in self.facets.iter_mut().chain(&mut self.not_facets) {
+            if Facet::from_field(field) == Some(Facet::Keyword) {
+                any |= values_renamed(values, from, to);
+            }
+        }
+        if let Some(text) = text_renamed(&self.text, from, to) {
+            self.text = text;
+            any = true;
+        }
+        any
+    }
+}
+
+/// The keyword chips `values` with `from`, and everything under it,
+/// changed to `to`, folded as a chip's value is and each kept once;
+/// false when that changes nothing.
+pub fn values_renamed(values: &mut Vec<String>, from: &str, to: &str) -> bool {
+    let Some(next) = crate::keywords::renamed(values, from, to) else {
+        return false;
+    };
+    let next: Vec<String> = next.iter().map(|v| v.to_lowercase()).collect();
+    let changed = next != *values;
+    *values = next;
+    changed
+}
+
+/// A filter's text with `from`, and everything under it, changed to
+/// `to` in its `keyword=` and `keyword!=` terms, every other byte as
+/// typed; none when that changes nothing. A `keyword:` term and a bare
+/// word look for letters and not for a keyword, so they stay, and so
+/// does a term whose new keyword the grammar cannot write (a quote and a
+/// space in one value).
+pub fn text_renamed(text: &str, from: &str, to: &str) -> Option<String> {
+    let mut out = String::with_capacity(text.len());
+    let mut done = 0;
+    let mut any = false;
+    for (start, end) in spans(text) {
+        let token = &text[start..end];
+        if let Some(next) = term_renamed(token, from, to).filter(|n| n != token) {
+            out.push_str(&text[done..start]);
+            out.push_str(&next);
+            done = end;
+            any = true;
+        }
+    }
+    out.push_str(&text[done..]);
+    any.then_some(out)
+}
+
+/// One token of [`text_renamed`]'s; none for one it leaves.
+fn term_renamed(token: &str, from: &str, to: &str) -> Option<String> {
+    let value_of = |token: &str| match parse_term(token) {
+        Ok(Term::Text {
+            field: TextField::Keyword,
+            op: TextOp::Equals | TextOp::NotEquals,
+            value,
+        }) => Some(value),
+        _ => None,
+    };
+    value_of(token)?;
+    let (head, typed) = token.split_at(token.find('=')? + 1);
+    let word = unquote(typed);
+    // Read as [`Forms::typed`] reads it: a path, or one word.
+    let next = crate::keywords::moved(&word, from, to)
+        .or_else(|| crate::keywords::moved(&greycard_edit::meta::literal(&word), from, to))?;
+    let quoted = typed.starts_with('"') || next.contains(char::is_whitespace);
+    let written = if quoted {
+        format!("{head}\"{next}\"")
+    } else {
+        format!("{head}{next}")
+    };
+    let reads_back = written.matches('"').count() % 2 == 0
+        && spans(&written).len() == 1
+        && value_of(&written) == Some(next.to_lowercase());
+    reads_back.then_some(written)
+}
+
+/// The tokens of a filter's text by their byte spans, split as
+/// [`tokens`] splits them: on whitespace outside double quotes.
+pub fn spans(text: &str) -> Vec<(usize, usize)> {
+    let mut out = Vec::new();
+    let mut start = None;
+    let mut quoted = false;
+    for (i, c) in text.char_indices() {
+        if c == '"' {
+            quoted = !quoted;
+            start.get_or_insert(i);
+        } else if c.is_whitespace() && !quoted {
+            if let Some(s) = start.take() {
+                out.push((s, i));
+            }
+        } else {
+            start.get_or_insert(i);
+        }
+    }
+    if let Some(s) = start {
+        out.push((s, text.len()));
+    }
+    out
+}
+
 /// The tokens of a filter: split on whitespace outside double
 /// quotes, the quotes kept for the term parser to strip.
 pub fn tokens(text: &str) -> Vec<String> {
@@ -1903,6 +2010,60 @@ mod tests {
         }
         assert!(refused("kind>raw").contains("takes"));
         assert!(is_term("kind:raw") && is_term("KIND!=jpg"));
+    }
+
+    /// A keyword renamed is renamed in what a filter asks of it, and a
+    /// search for letters is left as typed.
+    #[test]
+    fn a_renamed_keyword_is_followed_by_a_filter() {
+        let renamed = |text: &str| text_renamed(text, "Places/Scotland", "Places/The North");
+        for (text, want) in [
+            (
+                "iso>=800  keyword=places/scotland/Skye dusk",
+                r#"iso>=800  keyword="Places/The North/Skye" dusk"#,
+            ),
+            (r#"kw!="Places / Scotland""#, r#"kw!="Places/The North""#),
+        ] {
+            assert_eq!(renamed(text).as_deref(), Some(want), "{text}");
+        }
+        for text in [
+            "",
+            "keyword=places",
+            "keyword=scotland",
+            "keyword:places/scotland",
+            "places/scotland",
+            "name=places/scotland",
+        ] {
+            assert_eq!(renamed(text), None, "{text}");
+        }
+        // A word with a slash of its own, as its chip shows it.
+        assert_eq!(
+            text_renamed("keyword=ac/dc", r"AC\/DC", "Bands").as_deref(),
+            Some("keyword=Bands")
+        );
+        // What the grammar cannot write is left.
+        assert_eq!(text_renamed("keyword=lens dusk", "lens", "6\" lens"), None);
+
+        let mut saved = Saved {
+            text: "keyword=dusk".into(),
+            ..Saved::default()
+        };
+        saved.facets.insert(
+            "keyword".into(),
+            vec!["places/scotland".into(), "places/alba".into()],
+        );
+        saved
+            .not_facets
+            .insert("keyword".into(), vec!["places/scotland/skye".into()]);
+        saved
+            .facets
+            .insert("camera".into(), vec!["places/scotland".into()]);
+        assert!(saved.rename_keyword("Places/Scotland", "Places/Alba"));
+        assert_eq!(saved.facets["keyword"], ["places/alba"]);
+        assert_eq!(saved.not_facets["keyword"], ["places/alba/skye"]);
+        assert_eq!(saved.facets["camera"], ["places/scotland"]);
+        assert_eq!(saved.text, "keyword=dusk");
+        assert!(!saved.rename_keyword("Places/Scotland", "Places/Alba"));
     }
 
     #[test]

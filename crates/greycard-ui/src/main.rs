@@ -998,6 +998,7 @@ impl State {
                 filter: filter::Filter::default(),
                 filter_columns: panel::filter_columns::FIRST.to_vec(),
                 date_open: Default::default(),
+                keyword_open: Default::default(),
                 filter_saved: Default::default(),
                 index: None,
                 index_reader: None,
@@ -1048,6 +1049,7 @@ impl State {
                 strip_shown: None,
                 menu_file: None,
                 words: Default::default(),
+                keywords: Default::default(),
             },
             develop: owners::Develop {
                 edit: Edit::default(),
@@ -1280,6 +1282,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::landscape::install(app, &state);
     panel::browser::install(app, &state, &worker);
     panel::words::install(app, &state, &worker);
+    panel::keyword_library::install(app, &state, &worker);
     panel::color::install(app, &state, &worker);
     panel::viewport::install(app, &state, &worker);
     panel::deliver::install(app, &state, &worker);

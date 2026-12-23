@@ -46,6 +46,7 @@ pub mod fixture;
 pub mod hash;
 pub mod held;
 mod index;
+pub mod keywords;
 pub mod lightroom_catalog;
 pub mod lightroom_exports;
 pub mod order;
@@ -1869,6 +1870,15 @@ pub(crate) fn nearest_canonical(path: &Path) -> PathBuf {
     }
 }
 
+/// The library's keywords and which files hold them
+/// ([`Library::keyword_files`]).
+#[derive(Debug, Default, Clone)]
+pub struct KeywordFiles {
+    pub words: Vec<String>,
+    /// Each file's row, and its keywords by their place in `words`.
+    pub files: Vec<(i64, Vec<u32>)>,
+}
+
 impl Library {
     /// Where the user's library is: `greycard/library.sqlite` under
     /// `$XDG_DATA_HOME` when that is set, else under the platform's
@@ -2566,6 +2576,61 @@ impl Library {
             Ok((r.get::<_, String>(0)?, r.get::<_, i64>(1)? as usize))
         })?;
         Ok(rows.collect::<rusqlite::Result<Vec<_>>>()?)
+    }
+
+    /// Every keyword the library's files hold, and each file's of them
+    /// by their place in that list, missing files' left out: what the
+    /// keyword tree counts a parent's files from, each file once
+    /// however many of the keywords under it it holds.
+    pub fn keyword_files(&self) -> Result<KeywordFiles> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT k.file, k.word FROM keywords k JOIN files ON files.id = k.file \
+             WHERE files.missing_since IS NULL ORDER BY k.file",
+        )?;
+        let mut rows = stmt.query([])?;
+        let mut out = KeywordFiles::default();
+        let mut places: std::collections::HashMap<String, u32> = Default::default();
+        while let Some(row) = rows.next()? {
+            let file: i64 = row.get(0)?;
+            let word = row.get_ref(1)?.as_str().map_err(rusqlite::Error::from)?;
+            let place = match places.get(word) {
+                Some(&place) => place,
+                None => {
+                    let place = out.words.len() as u32;
+                    out.words.push(word.to_string());
+                    places.insert(word.to_string(), place);
+                    place
+                }
+            };
+            match out.files.last_mut() {
+                Some((last, held)) if *last == file => held.push(place),
+                _ => out.files.push((file, vec![place])),
+            }
+        }
+        Ok(out)
+    }
+
+    /// The files that hold any of `words`, spelled just so, by row and
+    /// path, each once; missing files left out.
+    pub fn files_with_keywords(&self, words: &[String]) -> Result<Vec<(i64, PathBuf)>> {
+        let mut stmt = self.conn.prepare_cached(
+            "SELECT files.id, files.path FROM keywords k JOIN files ON files.id = k.file \
+             WHERE k.word = ? AND files.missing_since IS NULL",
+        )?;
+        let mut out = std::collections::BTreeMap::new();
+        for word in words {
+            let rows = stmt.query_map(params![word], |r| {
+                Ok((
+                    r.get::<_, i64>(0)?,
+                    path_from_bytes(&r.get::<_, Vec<u8>>(1)?),
+                ))
+            })?;
+            for row in rows {
+                let (id, path) = row?;
+                out.insert(id, path);
+            }
+        }
+        Ok(out.into_iter().collect())
     }
 
     /// Every file with this content hash, missing ones included: a

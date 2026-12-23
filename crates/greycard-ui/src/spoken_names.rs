@@ -60,7 +60,7 @@ const COUNTED: [AccessibleRole; 3] = [
 /// switch, a row of choices' group) drops a count under its pin. Raise
 /// a pin when a place gains controls; lower one only for a control
 /// taken out on purpose.
-const LEAST: [(&str, [usize; 3]); 39] = [
+const LEAST: [(&str, [usize; 3]); 40] = [
     ("Cull", [51, 20, 15]),
     ("the Crop tab", [54, 1, 1]),
     ("the Develop tab", [77, 20, 16]),
@@ -79,6 +79,7 @@ const LEAST: [(&str, [usize; 3]); 39] = [
     ("the geotag sheet", [79, 20, 16]),
     ("the grid", [61, 20, 15]),
     ("the import sheet", [82, 21, 17]),
+    ("the keyword sheet", [94, 22, 17]),
     ("the keys sheet", [78, 20, 16]),
     ("the lightbox", [46, 20, 15]),
     ("the look remove sheet", [79, 20, 16]),
@@ -261,6 +262,7 @@ fn survey(app: &App) -> Survey {
 fn open_every_section(app: &App) {
     app.set_collapsed_metadata(false);
     app.set_collapsed_keywords(false);
+    app.set_collapsed_keyword_library(false);
     app.set_collapsed_collections(false);
     app.set_collapsed_folders(false);
     app.set_collapsed_folders_library(false);
@@ -448,11 +450,13 @@ fn walk() -> Vec<(String, Survey)> {
     app.set_look_rename_title("Rename the look".into());
     app.set_collection_sheet_title("New collection".into());
     app.set_archive_confirm("Archive".into());
+    app.global::<crate::KeywordTree>()
+        .set_sheet_verb("Rename".into());
     app.set_export_mark("Text".into());
     app.set_export_border(true);
     settle(&app);
     type Sheet = (&'static str, fn(&App, bool));
-    let sheets: [Sheet; 23] = [
+    let sheets: [Sheet; 24] = [
         ("the sync sheet", App::set_sync_open),
         ("the collection sheet", App::set_collection_sheet_open),
         ("the archive sheet", App::set_archive_open),
@@ -461,6 +465,7 @@ fn walk() -> Vec<(String, Survey)> {
         ("the rejects sheet", App::set_rejects_open),
         ("the delete sheet", App::set_delete_open),
         ("the preset group sheet", App::set_preset_group_sheet_open),
+        ("the keyword sheet", App::set_keyword_sheet_open),
         ("the preset report", App::set_preset_report_open),
         ("the preset sheet", App::set_preset_open),
         ("the look remove sheet", App::set_look_remove_open),

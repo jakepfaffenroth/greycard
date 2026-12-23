@@ -3756,6 +3756,28 @@ pub(crate) fn index_pass(st: &State) -> Vec<bool> {
     }
 }
 
+/// The frames in hand every group of the filter but `facet`'s leaves,
+/// without those `behind` a closed stack's top.
+pub(crate) fn left_in_hand<'a>(
+    st: &'a State,
+    typed: &'a filter::Typed,
+    facet: Facet,
+    behind: Option<&'a [bool]>,
+) -> impl Iterator<Item = (&'a Path, &'a greycard_edit::meta::Meta)> {
+    (st.files.iter().zip(&st.sidecars).enumerate()).filter_map(move |(i, (path, s))| {
+        if behind.is_some_and(|b| b.get(i).copied().unwrap_or(false)) {
+            return None;
+        }
+        let frame = filter::Frame {
+            path,
+            meta: &s.meta,
+            index: st.views.index_passed.get(i).copied().unwrap_or(true),
+        };
+        let left = frame.index && st.views.filter.shows_meta(typed, frame, Some(facet));
+        left.then_some((path.as_path(), &s.meta))
+    })
+}
+
 /// A facet's chips counted from the frames in hand
 /// ([`filter::in_hand`]): each value and how many frames hold it
 /// among those the other groups leave — the meta tests, and the
@@ -3769,18 +3791,7 @@ fn counts_in_hand(
     behind: Option<&[bool]>,
 ) -> Vec<FacetCount> {
     let mut by: BTreeMap<String, (String, usize)> = BTreeMap::new();
-    for (i, (path, s)) in st.files.iter().zip(&st.sidecars).enumerate() {
-        if behind.is_some_and(|b| b.get(i).copied().unwrap_or(false)) {
-            continue;
-        }
-        let frame = filter::Frame {
-            path,
-            meta: &s.meta,
-            index: st.views.index_passed.get(i).copied().unwrap_or(true),
-        };
-        if !frame.index || !st.views.filter.shows_meta(typed, frame, Some(facet)) {
-            continue;
-        }
+    for (path, meta) in left_in_hand(st, typed, facet, behind) {
         if facet == Facet::Kind {
             if let Some(kind) = greycard_library::filter::kind_of(path) {
                 by.entry(kind.to_string())
@@ -3790,7 +3801,7 @@ fn counts_in_hand(
             continue;
         }
         let mut seen = HashSet::new();
-        for word in &s.meta.keywords {
+        for word in &meta.keywords {
             let folded = word.to_lowercase();
             if seen.insert(folded.clone()) {
                 by.entry(folded).or_insert_with(|| (word.clone(), 0)).1 += 1;
@@ -4531,6 +4542,17 @@ pub(crate) fn told(app: &App, told: Told) {
         Told::Opened(_) | Told::Indexed { .. } | Told::Background { .. }
     ) {
         crate::panel::words::forget_vocabulary(&mut state.borrow_mut());
+    }
+    // A save's row is of a frame in hand, which the tree counts itself.
+    if matches!(
+        told,
+        Told::Opened(_)
+            | Told::Indexed { .. }
+            | Told::Background { .. }
+            | Told::Moved(_)
+            | Told::Forgotten(..)
+    ) {
+        crate::panel::keyword_library::index_moved(&state, app);
     }
     match told {
         Told::Opened(path) => {
