@@ -329,7 +329,15 @@ fn fits(preview: &Preview, st: &State, app: &App, edit: &Edit) -> bool {
         && edit.look_lut.enabled
         && edit.look_lut.strength == preview.strength
         && edit.display_curve == preview.curve
-        && app.get_panel_tab() == "Develop"
+        && match app.get_panel_tab().as_str() {
+            "Develop" => true,
+            // A custom tab draws the picture's look, when it lists it.
+            "Custom" => {
+                st.develop.target.is_none()
+                    && crate::panel::panels::holds(&app.get_custom_panel(), "look")
+            }
+            _ => false,
+        }
         && !app.get_collapsed_look()
         && !app.get_right_hidden()
 }

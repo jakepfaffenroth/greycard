@@ -5,7 +5,7 @@
 // sections, bars and sheets are in panel/, one file a section, each
 // bound to the properties and callbacks below that it uses.
 
-import { PopMenu, PopItem, PopLine } from "kit/menu.slint";
+import { PopMenu, PopItem, PopLine, PopSub } from "kit/menu.slint";
 import { Palette } from "std-widgets.slint";
 import { Theme, ScrollBars, LabelColumn, MenuFit, Motion } from "theme.slint";
 // The theme's name, the label column, and the menus' fit are read on
@@ -15,7 +15,7 @@ export { Theme, ScrollBars, LabelColumn, MenuFit } from "theme.slint";
 import { Tips, EdgeStrip, PanelButton, Banner, Meter, Segmented, Typing, SliderKeys, SliderHold, BrushFeather, ButtonKeys, Folds, SideHead, ScrollPane, DragEdge, HeldKeys, SectionStack, SectionSlot, SectionDrag, FrameDrag } from "controls.slint";
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, SliderHold, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
-import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow } from "structs.slint";
+import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow, TabRow, TabSectionRow } from "structs.slint";
 import { ViewSection } from "panel/view-section.slint";
 import { LibraryBar } from "panel/library-bar.slint";
 import { BesidePane } from "panel/beside.slint";
@@ -1834,6 +1834,134 @@ export component App inherits Window {
     in property <[string]> retouch-order;
     in property <[string]> film-order;
     in property <[string]> effects-order;
+    /// The custom panel on show (`panel::panels`): its id, which the
+    /// tab "Custom" draws, and its sections in its own order. A custom
+    /// panel holds sections of Develop, Effects, and Film, each the
+    /// picture's, drawn by the one stack those tabs share.
+    in-out property <string> custom-panel;
+    in property <[string]> custom-order;
+    /// A custom panel's id chosen on the tool strip: the host puts its
+    /// sections in `custom-order` before the tab shows it.
+    callback custom-chosen(string);
+    /// Whether a section of a built-in view is on show: false for one
+    /// hidden in Settings' Panels. Asked again whenever `panels-epoch`
+    /// moves, which the host does with every change to what is hidden.
+    in property <int> panels-epoch;
+    pure callback section-shown(string, string, int, SectionResets) -> bool;
+    /// Whether a section of a built-in view is drawn only because it
+    /// holds an edit no tab on show draws (hidden there, in no custom
+    /// tab): marked as hidden. Asked again as the resets change.
+    pure callback section-ghost(string, string, int, SectionResets) -> bool;
+    /// Whether a section in the stack on the tab shown is such a one.
+    public pure function ghosted(section: string) -> bool {
+        let tab-view = root.shown-tab == "Develop" ? "develop"
+            : root.shown-tab == "Effects" ? "effects" : root.shown-tab == "Film" ? "film" : "";
+        return tab-view != "" && root.section-ghost(tab-view, section, root.panels-epoch, root.section-resets);
+    }
+    /// The tabs the one section stack draws: Develop's and a mask's,
+    /// Effects', Film's, and a custom panel's.
+    out property <bool> picture-tab: root.shown-tab == "Develop" || root.shown-tab == "Masks"
+        || root.shown-tab == "Effects" || root.shown-tab == "Film"
+        || root.shown-tab == "Custom";
+    out property <string> stack-view: root.shown-tab == "Custom" ? "custom"
+        : root.shown-tab == "Effects" ? "effects" : root.shown-tab == "Film" ? "film" : "develop";
+    out property <[string]> panel-order: root.shown-tab == "Custom" ? root.custom-order
+        : root.shown-tab == "Effects" ? root.effects-order
+        : root.shown-tab == "Film" ? root.film-order : root.develop-order;
+    /// Whether the stack draws `view`'s picture section `section` on the
+    /// tab shown: every section a custom panel lists, and a built-in
+    /// tab's own unless hidden.
+    pure function shows(view: string, section: string) -> bool {
+        if (root.shown-tab == "Custom") { return true; }
+        let tab = view == "develop" ? "Develop" : view == "effects" ? "Effects"
+            : view == "film" ? "Film" : "";
+        return root.shown-tab == tab
+            && root.section-shown(view, section, root.panels-epoch, root.section-resets);
+    }
+    /// The Settings sheet's Tabs category: Develop's tabs, the sections
+    /// of the one being edited (its id in `tab-editing`), the icons a
+    /// made tab may take, and what is done to them there.
+    in property <[TabRow]> tab-rows;
+    in property <[TabSectionRow]> tab-sections;
+    in property <string> tab-editing;
+    in property <[string]> tab-icon-names;
+    in property <[image]> tab-icons;
+    callback tab-shown-changed(string, bool);
+    callback tab-section-changed(string, string, bool);
+    callback tab-edit(string);
+    callback tab-new();
+    callback tab-delete(string);
+    callback tab-renamed(string, string);
+    callback tab-typed(string, string);
+    callback tab-icon-picked(string, string);
+    /// The id of the tab `tab-new` last made, to show it.
+    in-out property <string> tab-made;
+    /// The Film tab's index in `develop-tools`, -1 for none.
+    in property <int> develop-film-at: -1;
+    /// Which of `develop-tools` are hidden tabs drawn for an edit no tab
+    /// on show holds, by index: faded, in a dashed box.
+    in property <[bool]> develop-tool-ghosts;
+    /// The group of hidden tabs at the strip's foot: where it starts in
+    /// `develop-tools`, how many tabs are hidden, and whether it is
+    /// open; and its button.
+    in property <int> develop-tool-split: -1;
+    in property <int> develop-hidden-count: 0;
+    in property <bool> develop-hidden-open: false;
+    /// Which of `develop-tools` fold away while the group is shut, how
+    /// many fold before each, and which are never dropped into it.
+    in property <[bool]> develop-tool-folded;
+    in property <[int]> develop-tool-folded-before;
+    in property <[bool]> develop-tool-fixed;
+    callback tool-hidden-toggled();
+    /// A tab dropped on the strip's group of hidden tabs, to hide.
+    callback tool-hid(string);
+    /// Where the panel goes off the Film tab (`panel::panels`): Edit
+    /// while it is on the strip, else the first tab on show. And the
+    /// tab that holds the white balance, for W: Edit while it is on the
+    /// strip, else a custom tab holding it, else Edit, shown for now.
+    in property <string> edit-tool: "edit";
+    in property <string> white-tool: "edit";
+    /// The panel on the tab of strip id `id`, custom or built-in, as its
+    /// button does, but never putting the panel away.
+    function open-tool(id: string) {
+        let known = id == "edit" || id == "crop" || id == "masks" || id == "remove"
+            || id == "effects" || id == "film" || id == "info";
+        if (!known) {
+            root.custom-chosen(id);
+            root.custom-panel = id;
+        }
+        root.tab-chosen(!known ? "Custom" : id == "crop" ? "Crop" : id == "masks" ? "Masks"
+            : id == "remove" ? "Retouch" : id == "effects" ? "Effects"
+            : id == "film" ? "Film" : id == "info" ? "Info" : "Develop");
+    }
+    /// The tool strip's menu (`panel::panels`), for the tab it was
+    /// opened on (`tool-menu-asked`, "" for the strip): its name, made
+    /// by hand or not, whether it can move up or down, its sections,
+    /// and the built-in tabs to show or hide.
+    in property <string> tool-menu-id;
+    in property <string> tool-menu-name;
+    in property <bool> tool-menu-custom;
+    in property <bool> tool-menu-up;
+    in property <bool> tool-menu-down;
+    in property <[TabSectionRow]> tool-menu-sections;
+    in property <[TabRow]> tool-menu-tabs;
+    callback tool-menu-asked(string);
+    /// A tab dragged on the strip from its index to before the one at
+    /// the second (the strip's length for the end).
+    callback tool-reordered(int, int);
+    /// A tab one place up the strip (-1) or down (1), by the menu.
+    callback tool-nudged(string, int);
+    /// Whether custom tab `tab` lists `section`, asked again whenever
+    /// `panels-epoch` moves; and the star in a section's heading that
+    /// puts it in Favorites, the built-in custom tab, or takes it out
+    /// (`panel::panels`).
+    pure callback tab-holds(string, string, int) -> bool;
+    callback toggle-favorite(string);
+    function star(section: string) {
+        // A section leaving the tab on show takes its focus with it.
+        if (root.shown-tab == "Custom" && root.custom-panel == "favorites") { keys.focus(); }
+        root.toggle-favorite(section);
+    }
     /// A section of `view` dragged from its index to before the one at
     /// the second (the order's length for the end).
     callback section-moved(string, int, int, int);
@@ -1949,6 +2077,8 @@ export component App inherits Window {
             root.collapsed-proof = true;
             root.collapsed-monitor = true;
             root.collapsed-demosaic = true;
+        } else if (root.shown-tab == "Custom") {
+            root.collapsed-mask = true;
         } else if (root.shown-tab == "Develop") {
             root.collapsed-mask = true;
             root.collapsed-grain = true;
@@ -3963,6 +4093,9 @@ export component App inherits Window {
     /// The name the key table gives a press, empty when it binds
     /// none: the one way the window's key handler reads a key.
     callback key-chord(string, bool, bool, bool, bool) -> string;
+    /// The custom tab the press `key-chord` last named opens, empty for
+    /// none: a key nothing else has, given the tab in Settings, Keys.
+    in property <string> key-tab;
     /// A Tab (true) or a Shift+Tab (false) sent to the window, from
     /// whatever has the focus: how a sheet's focus goes round its ends
     /// (`sheet-before`, `sheet-after`).
@@ -4332,6 +4465,7 @@ export component App inherits Window {
                 : root.panel-tab == "Retouch" ? "remove"
                 : root.panel-tab == "Effects" ? "effects"
                 : root.panel-tab == "Film" ? "film"
+                : root.panel-tab == "Custom" ? root.custom-panel
                 : root.panel-tab == "Info" ? "info" : "edit")
             : "info";
     /// Select a tool on the right strip, or collapse the right sidebar if already active.
@@ -4349,7 +4483,14 @@ export component App inherits Window {
             root.panes-by-hand(false, true, false);
         }
         if (root.workspace == "develop") {
-            root.tab-chosen(id == "crop" ? "Crop" : id == "masks" ? "Masks"
+            let known = id == "edit" || id == "crop" || id == "masks" || id == "remove"
+                || id == "effects" || id == "film" || id == "info";
+            // Any other id is a custom panel's (`panel::panels`).
+            if (!known) {
+                root.custom-chosen(id);
+                root.custom-panel = id;
+            }
+            root.tab-chosen(!known ? "Custom" : id == "crop" ? "Crop" : id == "masks" ? "Masks"
                 : id == "remove" ? "Retouch" : id == "effects" ? "Effects"
                 : id == "film" ? "Film" : id == "info" ? "Info" : "Develop");
         }
@@ -5655,6 +5796,13 @@ export component App inherits Window {
             if (root.sheet-tab(e)) { return reject; }
             let chord = root.key-chord(e.text, e.modifiers.control, e.modifiers.shift,
                 e.modifiers.alt, e.modifiers.meta);
+            // A key given a custom tab: the tab, as its button on the
+            // strip does, in Develop where the strip is.
+            if (chord == "" && root.key-tab != "" && !root.sheet-open()
+                && root.workspace == "develop" && !root.grid-open && !root.cull-mode && !root.frozen) {
+                if (!e.repeat && root.selected >= 0) { root.tool-chosen(root.key-tab); }
+                return accept;
+            }
             if (chord == "") { return reject; }
             // Refresh menu-bar state after key presses that mutate state
             // without changing selection, such as a stack toggle or a new version.
@@ -6439,16 +6587,20 @@ export component App inherits Window {
                     if (root.panel-tab != "Crop") { root.tab-chosen("Crop"); }
                     if (!was-hidden || !root.crop-mode) { root.crop-in-or-out(); }
                 }
-                // The pipette is in the Develop tab, and in a mask's
-                // look on the Masks tab, where it works under the mask.
-                // A monochrome frame has none to take.
+                // The pipette is in the white balance on show: Edit's,
+                // a custom tab's, or a mask's look's on the Masks tab,
+                // where it works under the mask. A monochrome frame
+                // has none to take.
                 if (chord == "W" && !root.monochrome-open) {
                     if (was-hidden) {
                         root.right-hidden = false;
                         root.panes-by-hand(false, true, false);
                     }
-                    if (root.panel-tab != "Develop" && !(root.panel-tab == "Masks" && root.target > 0)) {
-                        root.tab-chosen("Develop");
+                    let on-white = (root.white-tool == "edit" && root.panel-tab == "Develop")
+                        || (root.panel-tab == "Custom"
+                            && root.tab-holds(root.custom-panel, "white-balance", root.panels-epoch));
+                    if (!on-white && !(root.panel-tab == "Masks" && root.target > 0)) {
+                        root.open-tool(root.white-tool);
                     }
                     root.pick-started("White");
                 }
@@ -7028,10 +7180,10 @@ export component App inherits Window {
                         // both tabs and keep their place, their folds, and their fields'
                         // state across a switch between them. A section of one tab only
                         // holds nothing on the other and takes no room there.
-                        if root.shown-tab == "Develop" || root.shown-tab == "Masks": develop-stack := SectionStack {
-                            view: "develop";
-                            count: root.develop-order.length;
-                            movable: true;
+                        if root.picture-tab: develop-stack := SectionStack {
+                            view: root.stack-view;
+                            count: root.panel-order.length;
+                            movable: root.panel-order.length > 1;
                             viewport-x: panel-view.absolute-position.x;
                             viewport-y: panel-view.absolute-position.y;
                             viewport-width: panel-view.width;
@@ -7042,9 +7194,12 @@ export component App inherits Window {
                                 root.panel-scroll = clamp(root.panel-scroll + d,
                                     min(0px, panel-view.visible-height - panel-view.content-height), 0px);
                             }
-                            for section[i] in root.develop-order: slot := SectionSlot {
+                            for section[i] in root.panel-order: slot := SectionSlot {
                                 index: i;
                                 drag: develop-stack.state;
+                                ghost: root.ghosted(section);
+                                // A section drawn though hidden from its tab, for the edit it holds
+                                ghost-note: @tr("Hidden");
                                 consider(at, top) => { develop-stack.consider(at, top); }
                                 // New mask's section brought into view, wherever the order
                                 // put it, once it is laid out: its name takes the keys.
@@ -7143,7 +7298,10 @@ export component App inherits Window {
                                     renamed => { root.renamed(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "look" && root.shown-tab == "Develop": LookSection {
+                                if section == "look" && root.shows("develop", section): LookSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7177,7 +7335,10 @@ export component App inherits Window {
                                     match-asked => { root.match-asked(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "white-balance" && root.shown-tab == "Develop": WhiteBalanceSection {
+                                if section == "white-balance" && root.shows("develop", section): WhiteBalanceSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7241,7 +7402,10 @@ export component App inherits Window {
                                     monochrome: root.monochrome-open;
                                     develop-changed => { root.view-changed(); }
                                 }
-                                if section == "camera" && root.shown-tab == "Develop": CameraSection {
+                                if section == "camera" && root.shows("develop", section): CameraSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7266,7 +7430,10 @@ export component App inherits Window {
                                     camera-profile-group-toggled(key) => { root.camera-profile-group-toggled(key); }
                                     camera-profiles-all-changed => { root.camera-profiles-all-changed(); }
                                 }
-                                if section == "light" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): LightSection {
+                                if section == "light" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): LightSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7298,7 +7465,10 @@ export component App inherits Window {
                                     show-highlight-fill: root.target == 0 && root.highlight-fill-shown;
                                     develop-changed => { root.develop-changed(); }
                                 }
-                                if section == "color" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): ColorSection {
+                                if section == "color" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): ColorSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7317,7 +7487,10 @@ export component App inherits Window {
                                     dull: root.dull;
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "curves" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): CurvesSection {
+                                if section == "curves" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): CurvesSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7359,7 +7532,10 @@ export component App inherits Window {
                                     parametric-changed => { root.parametric-changed(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "mixer" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): MixerSection {
+                                if section == "mixer" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): MixerSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7389,7 +7565,10 @@ export component App inherits Window {
                                 // Global only: a mask carries a look, and a
                                 // picture is mono or it is not, so this one
                                 // is not offered on the Masks tab.
-                                if section == "black-and-white" && root.shown-tab == "Develop": BlackWhiteSection {
+                                if section == "black-and-white" && root.shows("develop", section): BlackWhiteSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7412,7 +7591,10 @@ export component App inherits Window {
                                     bw-reset => { root.bw-reset(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "grading" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): GradingSection {
+                                if section == "grading" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): GradingSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7452,7 +7634,10 @@ export component App inherits Window {
                                 // and a look's, so the global picture and
                                 // every mask can carry one, each with its
                                 // switch.
-                                if section == "tint" && (root.shown-tab == "Develop" || (root.shown-tab == "Masks" && root.target > 0)): TintSection {
+                                if section == "tint" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): TintSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7520,7 +7705,10 @@ export component App inherits Window {
                                     detail-output-threshold-own <=> root.local-output-sharpen-threshold-own;
                                     develop-changed => { root.view-changed(); }
                                 }
-                                if section == "noise" && root.shown-tab == "Develop": NoiseSection {
+                                if section == "noise" && root.shows("develop", section): NoiseSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7548,7 +7736,10 @@ export component App inherits Window {
                                     develop-changed => { root.develop-changed(); }
                                     merge-again => { root.merge-again(); }
                                 }
-                                if section == "lens" && root.shown-tab == "Develop": LensSection {
+                                if section == "lens" && root.shows("develop", section): LensSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7610,7 +7801,10 @@ export component App inherits Window {
                                 // Structure of the engine's guided filter: a
                                 // develop op, so the worker runs it, after the
                                 // retouch and before the sharpen.
-                                if section == "detail" && root.shown-tab == "Develop": DetailSection {
+                                if section == "detail" && root.shows("develop", section): DetailSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7628,7 +7822,10 @@ export component App inherits Window {
                                     detail-dehaze <=> root.detail-dehaze;
                                     develop-changed => { root.develop-changed(); }
                                 }
-                                if section == "sharpen" && root.shown-tab == "Develop": SharpenSection {
+                                if section == "sharpen" && root.shows("develop", section): SharpenSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7652,7 +7849,10 @@ export component App inherits Window {
                                 }
                                 // The unsharp mask on the finished picture,
                                 // after the tone work: the viewport's to draw.
-                                if section == "output-sharpen" && root.shown-tab == "Develop": OutputSharpenSection {
+                                if section == "output-sharpen" && root.shows("develop", section): OutputSharpenSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7688,7 +7888,10 @@ export component App inherits Window {
                                     local-amount <=> root.local-grain-amount;
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "proof" && root.shown-tab == "Develop": ProofSection {
+                                if section == "proof" && root.shows("develop", section): ProofSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7703,7 +7906,10 @@ export component App inherits Window {
                                     proof-changed => { root.proof-changed(); }
                                     choose-proof-file => { root.choose-proof-file(); }
                                 }
-                                if section == "monitor" && root.shown-tab == "Develop": MonitorSection {
+                                if section == "monitor" && root.shows("develop", section): MonitorSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7722,7 +7928,10 @@ export component App inherits Window {
                                     canvas-names: root.canvas-names;
                                     canvas-changed => { root.canvas-changed(); }
                                 }
-                                if section == "demosaic" && root.shown-tab == "Develop": DemosaicSection {
+                                if section == "demosaic" && root.shows("develop", section): DemosaicSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7742,6 +7951,217 @@ export component App inherits Window {
                                     hot-pixels <=> root.hot-pixels;
                                     hot-pixels-takes: root.hot-pixels-takes;
                                     hot-pixels-picked(v) => { root.develop-changed(); }
+                                }
+
+                                // The Film tab's sections and the Effects tab's, in this one stack
+                                // since custom tabs (`panel::panels`) mix them with Develop's.
+                                // The scan made a positive, first: it comes
+                                // before any film look, and a raw's or a
+                                // picture's, with the film data or without.
+                                // Global only: a picture is a negative or it
+                                // is not, so it is not offered on the Masks tab.
+                                if section == "negative" && root.shows("film", section): NegativeSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
+                                    reorderable: develop-stack.movable;
+                                    reorder-started => { develop-stack.start(i); }
+                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
+                                    reorder-ended(commit) => { return develop-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.negative;
+                                    reset-clicked => { root.section-reset(section); }
+                                    collapsed-negative <=> root.collapsed-negative;
+                                    picking <=> root.picking;
+                                    pick-started(a) => { root.pick-started(a); }
+                                    negative-enabled <=> root.negative-enabled;
+                                    negative-film-type <=> root.negative-film-type;
+                                    negative-base-r <=> root.negative-base-r;
+                                    negative-base-g <=> root.negative-base-g;
+                                    negative-base-b <=> root.negative-base-b;
+                                    negative-base-source <=> root.negative-base-source;
+                                    negative-base-color: root.negative-base-color;
+                                    negative-exposure <=> root.negative-exposure;
+                                    negative-balance-r <=> root.negative-balance-r;
+                                    negative-balance-g <=> root.negative-balance-g;
+                                    negative-balance-b <=> root.negative-balance-b;
+                                    negative-black <=> root.negative-black;
+                                    negative-white <=> root.negative-white;
+                                    negative-auto-black-white <=> root.negative-auto-black-white;
+                                    develop-changed => { root.develop-changed(); }
+                                    apply-to-roll => { root.negative-apply-to-roll(); }
+                                }
+                                if section == "film" && root.film-shown && root.shows("film", section): FilmSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
+                                    reorderable: develop-stack.movable;
+                                    reorder-started => { develop-stack.start(i); }
+                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
+                                    reorder-ended(commit) => { return develop-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: root.film-available;
+                                    reset-live: root.section-resets.film;
+                                    reset-clicked => { root.section-reset(section); }
+                                    film-enabled <=> root.film-enabled;
+                                    collapsed-film <=> root.collapsed-film;
+                                    film-negative <=> root.film-negative;
+                                    film-paper <=> root.film-paper;
+                                    film-negative-name: root.film-negative-name;
+                                    film-paper-name: root.film-paper-name;
+                                    film-negatives: root.film-negatives;
+                                    film-papers: root.film-papers;
+                                    film-scanned: root.film-scanned;
+                                    film-exposure <=> root.film-exposure;
+                                    film-halation <=> root.film-halation;
+                                    film-grain <=> root.film-grain;
+                                    film-filter <=> root.film-filter;
+                                    develop-changed => { root.develop-changed(); }
+                                    available: root.film-available;
+                                    data-line: root.film-data-line;
+                                    data-purpose: root.film-data-panel-purpose;
+                                    fetch-label: root.film-data-fetch-label;
+                                    fetch-enabled: root.film-data-fetch-enabled;
+                                    fetch => { root.film-data-fetch(); }
+                                }
+                                if section == "vignette" && root.shows("effects", section): VignetteSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
+                                    reorderable: develop-stack.movable;
+                                    reorder-started => { develop-stack.start(i); }
+                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
+                                    reorder-ended(commit) => { return develop-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.vignette;
+                                    reset-clicked => { root.section-reset(section); }
+                                    vignette-enabled <=> root.vignette-enabled;
+                                    collapsed-vignette <=> root.collapsed-vignette;
+                                    vignette-amount <=> root.vignette-amount;
+                                    vignette-midpoint <=> root.vignette-midpoint;
+                                    vignette-feather <=> root.vignette-feather;
+                                    vignette-roundness <=> root.vignette-roundness;
+                                    vignette-place <=> root.vignette-place;
+                                    picking <=> root.picking;
+                                    pick-started(a) => { root.pick-started(a); }
+                                    view-changed => { root.view-changed(); }
+                                }
+                                if section == "grain" && root.shows("effects", section): GrainSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
+                                    reorderable: develop-stack.movable;
+                                    reorder-started => { develop-stack.start(i); }
+                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
+                                    reorder-ended(commit) => { return develop-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.grain;
+                                    reset-clicked => { root.section-reset(section); }
+                                    // Its fold is a mask's Grain's too.
+                                    opened-alone => { root.alone-with-masks(); }
+                                    // The film's own grain stands in for it.
+                                    superseded: root.film-acting && root.film-grain;
+                                    grain-enabled <=> root.grain-enabled;
+                                    collapsed-grain <=> root.collapsed-grain;
+                                    grain-amount <=> root.grain-amount;
+                                    grain-size <=> root.grain-size;
+                                    grain-roughness <=> root.grain-roughness;
+                                    grain-kind <=> root.grain-kind;
+                                    view-changed => { root.view-changed(); }
+                                }
+                                // Bloom, Halation, and Diffusion: one develop
+                                // op, after the Detail section and before the
+                                // sharpen, each effect a section with its own
+                                // switch.
+                                if section == "bloom" && root.shows("effects", section): BloomSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
+                                    reorderable: develop-stack.movable;
+                                    reorder-started => { develop-stack.start(i); }
+                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
+                                    reorder-ended(commit) => { return develop-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.bloom;
+                                    reset-clicked => { root.section-reset(section); }
+                                    bloom-enabled <=> root.bloom-enabled;
+                                    collapsed-bloom <=> root.collapsed-bloom;
+                                    bloom-amount <=> root.bloom-amount;
+                                    bloom-radius <=> root.bloom-radius;
+                                    bloom-threshold <=> root.bloom-threshold;
+                                    develop-changed => { root.develop-changed(); }
+                                }
+                                if section == "halation" && root.shows("effects", section): HalationSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
+                                    reorderable: develop-stack.movable;
+                                    reorder-started => { develop-stack.start(i); }
+                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
+                                    reorder-ended(commit) => { return develop-stack.end(commit); }
+                                    // The film's own halation stands in for it.
+                                    superseded: root.film-acting && root.film-halation;
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.halation;
+                                    reset-clicked => { root.section-reset(section); }
+                                    halation-enabled <=> root.halation-enabled;
+                                    collapsed-halation <=> root.collapsed-halation;
+                                    halation-amount <=> root.halation-amount;
+                                    halation-radius <=> root.halation-radius;
+                                    halation-threshold <=> root.halation-threshold;
+                                    halation-hue <=> root.halation-hue;
+                                    hue-circle: root.hue-circle;
+                                    develop-changed => { root.develop-changed(); }
+                                }
+                                if section == "diffusion" && root.shows("effects", section): DiffusionSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
+                                    reorderable: develop-stack.movable;
+                                    reorder-started => { develop-stack.start(i); }
+                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
+                                    reorder-ended(commit) => { return develop-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.diffusion;
+                                    reset-clicked => { root.section-reset(section); }
+                                    diffusion-enabled <=> root.diffusion-enabled;
+                                    collapsed-diffusion <=> root.collapsed-diffusion;
+                                    diffusion-amount <=> root.diffusion-amount;
+                                    diffusion-radius <=> root.diffusion-radius;
+                                    develop-changed => { root.develop-changed(); }
+                                }
+                                // The lens blur: a develop op, after the
+                                // retouch and before the Detail section.
+                                if section == "lens-blur" && root.shows("effects", section): LensBlurSection {
+                                    favoritable: root.shown-tab != "Masks";
+                                    favorite: root.tab-holds("favorites", section, root.panels-epoch);
+                                    favorite-clicked => { root.star(section); }
+                                    reorderable: develop-stack.movable;
+                                    reorder-started => { develop-stack.start(i); }
+                                    reorder-moved(x, y) => { develop-stack.move(x, y); }
+                                    reorder-ended(commit) => { return develop-stack.end(commit); }
+                                    one-of-panel: !root.grid-open;
+                                    has-reset: true;
+                                    reset-live: root.section-resets.lens-blur;
+                                    reset-clicked => { root.section-reset(section); }
+                                    lens-blur-enabled <=> root.lens-blur-enabled;
+                                    collapsed-lens-blur <=> root.collapsed-lens-blur;
+                                    lens-blur-amount <=> root.lens-blur-amount;
+                                    lens-blur-far <=> root.lens-blur-far;
+                                    lens-blur-auto <=> root.lens-blur-auto;
+                                    lens-blur-range <=> root.lens-blur-range;
+                                    lens-blur-boost <=> root.lens-blur-boost;
+                                    show-focus <=> root.show-focus;
+                                    picking <=> root.picking;
+                                    pick-started(a) => { root.pick-started(a); }
+                                    develop-changed => { root.develop-changed(); }
+                                    view-changed => { root.view-changed(); }
                                 }
                             }
                         }
@@ -7913,236 +8333,6 @@ export component App inherits Window {
                                     delete-patch => { root.delete-patch(); }
                                     patch-edited => { root.patch-edited(); }
                                     patch-another => { root.patch-another(); }
-                                }
-                            }
-                        }
-                        // The Film tab: the negative's conversion, on
-                        // every frame, and the film simulation, a raw's,
-                        // where its data is here or offered (`film-shown`).
-                        if root.shown-tab == "Film": film-stack := SectionStack {
-                            view: "film";
-                            count: root.film-order.length;
-                            movable: true;
-                            viewport-x: panel-view.absolute-position.x;
-                            viewport-y: panel-view.absolute-position.y;
-                            viewport-width: panel-view.width;
-                            viewport-height: panel-view.visible-height;
-                            started => { keys.focus(); }
-                            moved-section(v, from, to, next) => { root.section-moved(v, from, to, next); }
-                            scroll-by(d) => {
-                                root.panel-scroll = clamp(root.panel-scroll + d,
-                                    min(0px, panel-view.visible-height - panel-view.content-height), 0px);
-                            }
-                            for section[i] in root.film-order: SectionSlot {
-                                index: i;
-                                drag: film-stack.state;
-                                consider(at, top) => { film-stack.consider(at, top); }
-                                // The scan made a positive, first: it comes
-                                // before any film look, and a raw's or a
-                                // picture's, with the film data or without.
-                                // Global only: a picture is a negative or it
-                                // is not, so it is not offered on the Masks tab.
-                                if section == "negative": NegativeSection {
-                                    reorderable: film-stack.movable;
-                                    reorder-started => { film-stack.start(i); }
-                                    reorder-moved(x, y) => { film-stack.move(x, y); }
-                                    reorder-ended(commit) => { return film-stack.end(commit); }
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: true;
-                                    reset-live: root.section-resets.negative;
-                                    reset-clicked => { root.section-reset(section); }
-                                    collapsed-negative <=> root.collapsed-negative;
-                                    picking <=> root.picking;
-                                    pick-started(a) => { root.pick-started(a); }
-                                    negative-enabled <=> root.negative-enabled;
-                                    negative-film-type <=> root.negative-film-type;
-                                    negative-base-r <=> root.negative-base-r;
-                                    negative-base-g <=> root.negative-base-g;
-                                    negative-base-b <=> root.negative-base-b;
-                                    negative-base-source <=> root.negative-base-source;
-                                    negative-base-color: root.negative-base-color;
-                                    negative-exposure <=> root.negative-exposure;
-                                    negative-balance-r <=> root.negative-balance-r;
-                                    negative-balance-g <=> root.negative-balance-g;
-                                    negative-balance-b <=> root.negative-balance-b;
-                                    negative-black <=> root.negative-black;
-                                    negative-white <=> root.negative-white;
-                                    negative-auto-black-white <=> root.negative-auto-black-white;
-                                    develop-changed => { root.develop-changed(); }
-                                    apply-to-roll => { root.negative-apply-to-roll(); }
-                                }
-                                if section == "film" && root.film-shown: FilmSection {
-                                    reorderable: film-stack.movable;
-                                    reorder-started => { film-stack.start(i); }
-                                    reorder-moved(x, y) => { film-stack.move(x, y); }
-                                    reorder-ended(commit) => { return film-stack.end(commit); }
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: root.film-available;
-                                    reset-live: root.section-resets.film;
-                                    reset-clicked => { root.section-reset(section); }
-                                    film-enabled <=> root.film-enabled;
-                                    collapsed-film <=> root.collapsed-film;
-                                    film-negative <=> root.film-negative;
-                                    film-paper <=> root.film-paper;
-                                    film-negative-name: root.film-negative-name;
-                                    film-paper-name: root.film-paper-name;
-                                    film-negatives: root.film-negatives;
-                                    film-papers: root.film-papers;
-                                    film-scanned: root.film-scanned;
-                                    film-exposure <=> root.film-exposure;
-                                    film-halation <=> root.film-halation;
-                                    film-grain <=> root.film-grain;
-                                    film-filter <=> root.film-filter;
-                                    develop-changed => { root.develop-changed(); }
-                                    available: root.film-available;
-                                    data-line: root.film-data-line;
-                                    data-purpose: root.film-data-panel-purpose;
-                                    fetch-label: root.film-data-fetch-label;
-                                    fetch-enabled: root.film-data-fetch-enabled;
-                                    fetch => { root.film-data-fetch(); }
-                                }
-                            }
-                        }
-                        // The Effects tab: the looks laid over a developed
-                        // picture, in an order of their own (`panel::order`).
-                        // Its Grain is the picture's; a mask's stays on Masks.
-                        if root.shown-tab == "Effects": effects-stack := SectionStack {
-                            view: "effects";
-                            count: root.effects-order.length;
-                            movable: true;
-                            viewport-x: panel-view.absolute-position.x;
-                            viewport-y: panel-view.absolute-position.y;
-                            viewport-width: panel-view.width;
-                            viewport-height: panel-view.visible-height;
-                            started => { keys.focus(); }
-                            moved-section(v, from, to, next) => { root.section-moved(v, from, to, next); }
-                            scroll-by(d) => {
-                                root.panel-scroll = clamp(root.panel-scroll + d,
-                                    min(0px, panel-view.visible-height - panel-view.content-height), 0px);
-                            }
-                            for section[i] in root.effects-order: SectionSlot {
-                                index: i;
-                                drag: effects-stack.state;
-                                consider(at, top) => { effects-stack.consider(at, top); }
-                                if section == "vignette": VignetteSection {
-                                    reorderable: effects-stack.movable;
-                                    reorder-started => { effects-stack.start(i); }
-                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
-                                    reorder-ended(commit) => { return effects-stack.end(commit); }
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: true;
-                                    reset-live: root.section-resets.vignette;
-                                    reset-clicked => { root.section-reset(section); }
-                                    vignette-enabled <=> root.vignette-enabled;
-                                    collapsed-vignette <=> root.collapsed-vignette;
-                                    vignette-amount <=> root.vignette-amount;
-                                    vignette-midpoint <=> root.vignette-midpoint;
-                                    vignette-feather <=> root.vignette-feather;
-                                    vignette-roundness <=> root.vignette-roundness;
-                                    vignette-place <=> root.vignette-place;
-                                    picking <=> root.picking;
-                                    pick-started(a) => { root.pick-started(a); }
-                                    view-changed => { root.view-changed(); }
-                                }
-                                if section == "grain": GrainSection {
-                                    reorderable: effects-stack.movable;
-                                    reorder-started => { effects-stack.start(i); }
-                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
-                                    reorder-ended(commit) => { return effects-stack.end(commit); }
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: true;
-                                    reset-live: root.section-resets.grain;
-                                    reset-clicked => { root.section-reset(section); }
-                                    // Its fold is a mask's Grain's too.
-                                    opened-alone => { root.alone-with-masks(); }
-                                    // The film's own grain stands in for it.
-                                    superseded: root.film-acting && root.film-grain;
-                                    grain-enabled <=> root.grain-enabled;
-                                    collapsed-grain <=> root.collapsed-grain;
-                                    grain-amount <=> root.grain-amount;
-                                    grain-size <=> root.grain-size;
-                                    grain-roughness <=> root.grain-roughness;
-                                    grain-kind <=> root.grain-kind;
-                                    view-changed => { root.view-changed(); }
-                                }
-                                // Bloom, Halation, and Diffusion: one develop
-                                // op, after the Detail section and before the
-                                // sharpen, each effect a section with its own
-                                // switch.
-                                if section == "bloom": BloomSection {
-                                    reorderable: effects-stack.movable;
-                                    reorder-started => { effects-stack.start(i); }
-                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
-                                    reorder-ended(commit) => { return effects-stack.end(commit); }
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: true;
-                                    reset-live: root.section-resets.bloom;
-                                    reset-clicked => { root.section-reset(section); }
-                                    bloom-enabled <=> root.bloom-enabled;
-                                    collapsed-bloom <=> root.collapsed-bloom;
-                                    bloom-amount <=> root.bloom-amount;
-                                    bloom-radius <=> root.bloom-radius;
-                                    bloom-threshold <=> root.bloom-threshold;
-                                    develop-changed => { root.develop-changed(); }
-                                }
-                                if section == "halation": HalationSection {
-                                    reorderable: effects-stack.movable;
-                                    reorder-started => { effects-stack.start(i); }
-                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
-                                    reorder-ended(commit) => { return effects-stack.end(commit); }
-                                    // The film's own halation stands in for it.
-                                    superseded: root.film-acting && root.film-halation;
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: true;
-                                    reset-live: root.section-resets.halation;
-                                    reset-clicked => { root.section-reset(section); }
-                                    halation-enabled <=> root.halation-enabled;
-                                    collapsed-halation <=> root.collapsed-halation;
-                                    halation-amount <=> root.halation-amount;
-                                    halation-radius <=> root.halation-radius;
-                                    halation-threshold <=> root.halation-threshold;
-                                    halation-hue <=> root.halation-hue;
-                                    hue-circle: root.hue-circle;
-                                    develop-changed => { root.develop-changed(); }
-                                }
-                                if section == "diffusion": DiffusionSection {
-                                    reorderable: effects-stack.movable;
-                                    reorder-started => { effects-stack.start(i); }
-                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
-                                    reorder-ended(commit) => { return effects-stack.end(commit); }
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: true;
-                                    reset-live: root.section-resets.diffusion;
-                                    reset-clicked => { root.section-reset(section); }
-                                    diffusion-enabled <=> root.diffusion-enabled;
-                                    collapsed-diffusion <=> root.collapsed-diffusion;
-                                    diffusion-amount <=> root.diffusion-amount;
-                                    diffusion-radius <=> root.diffusion-radius;
-                                    develop-changed => { root.develop-changed(); }
-                                }
-                                // The lens blur: a develop op, after the
-                                // retouch and before the Detail section.
-                                if section == "lens-blur": LensBlurSection {
-                                    reorderable: effects-stack.movable;
-                                    reorder-started => { effects-stack.start(i); }
-                                    reorder-moved(x, y) => { effects-stack.move(x, y); }
-                                    reorder-ended(commit) => { return effects-stack.end(commit); }
-                                    one-of-panel: !root.grid-open;
-                                    has-reset: true;
-                                    reset-live: root.section-resets.lens-blur;
-                                    reset-clicked => { root.section-reset(section); }
-                                    lens-blur-enabled <=> root.lens-blur-enabled;
-                                    collapsed-lens-blur <=> root.collapsed-lens-blur;
-                                    lens-blur-amount <=> root.lens-blur-amount;
-                                    lens-blur-far <=> root.lens-blur-far;
-                                    lens-blur-auto <=> root.lens-blur-auto;
-                                    lens-blur-range <=> root.lens-blur-range;
-                                    lens-blur-boost <=> root.lens-blur-boost;
-                                    show-focus <=> root.show-focus;
-                                    picking <=> root.picking;
-                                    pick-started(a) => { root.pick-started(a); }
-                                    develop-changed => { root.develop-changed(); }
-                                    view-changed => { root.view-changed(); }
                                 }
                             }
                         }
@@ -9234,7 +9424,26 @@ export component App inherits Window {
         entries: root.workspace == "develop" ? root.develop-tools : root.library-tools;
         foot: root.workspace == "develop" ? root.develop-tool-foot : [];
         dots: root.workspace == "develop" ? root.develop-tool-dots : [];
+        ghosts: root.workspace == "develop" ? root.develop-tool-ghosts : [];
+        split: root.workspace == "develop" ? root.develop-tool-split : -1;
+        hidden-count: root.workspace == "develop" ? root.develop-hidden-count : 0;
+        hidden-open: root.develop-hidden-open;
+        // The tool strip: the button that shows or puts away the hidden tabs
+        hidden-label: root.develop-hidden-open ? @tr("Put hidden tabs away") : @tr("Show hidden tabs");
+        hidden-toggled => { root.tool-hidden-toggled(); keys.focus(); }
+        folded: root.workspace == "develop" ? root.develop-tool-folded : [];
+        folded-before: root.workspace == "develop" ? root.develop-tool-folded-before : [];
+        fixed: root.workspace == "develop" ? root.develop-tool-fixed : [];
+        hid(id) => { root.tool-hid(id); keys.focus(); }
         lit: root.tool-lit;
+        // Develop's tabs are dragged into an order and have a menu.
+        reorderable: root.workspace == "develop";
+        has-menu: root.workspace == "develop";
+        reordered(from, to) => { root.tool-reordered(from, to); keys.focus(); }
+        menu(id, x, y) => {
+            root.tool-menu-asked(id);
+            tool-menu.open(x, y);
+        }
         chosen(id) => { root.tool-chosen(id); keys.focus(); }
     }
     // The top bar put away by hand: its handle across the window's top,
@@ -9270,6 +9479,83 @@ export component App inherits Window {
             // Jobs: the top handle's jobs bar, and how many are running
             accessible-role: progress-indicator;
             accessible-label: @tr("Jobs: {n} running" | "Jobs: {n} running" % root.jobs-running);
+        }
+    }
+    // The tool strip's menu, placed where the right-click was.
+    Rectangle {
+        x: 0;
+        y: 0;
+        width: 0px;
+        height: 0px;
+        tool-menu := PopMenu {
+            if root.tool-menu-id != "": PopItem {
+                text: root.tool-menu-name;
+                enabled: false;
+            }
+            if root.tool-menu-sections.length > 0: PopSub {
+                // The tool strip's menu: the sections a tab shows, to switch on or off
+                text: @tr("Sections");
+                for section in root.tool-menu-sections: PopItem {
+                    text: section.name;
+                    checkable: true;
+                    checked: section.on;
+                    activated => {
+                        root.tab-section-changed(root.tool-menu-id, section.id, !section.on);
+                        root.menu-done();
+                    }
+                }
+            }
+            if root.tool-menu-id != "": PopItem {
+                // The tool strip's menu: moves a tab one place up the strip
+                text: @tr("Move up");
+                enabled: root.tool-menu-up;
+                activated => { root.tool-nudged(root.tool-menu-id, -1); root.menu-done(); }
+            }
+            if root.tool-menu-id != "": PopItem {
+                // The tool strip's menu: moves a tab one place down the strip
+                text: @tr("Move down");
+                enabled: root.tool-menu-down;
+                activated => { root.tool-nudged(root.tool-menu-id, 1); root.menu-done(); }
+            }
+            if root.tool-menu-id != "": PopLine { }
+            PopSub {
+                // The tool strip's menu: the built-in tabs, each shown on the strip or not
+                text: @tr("Show tabs");
+                for tab in root.tool-menu-tabs: PopItem {
+                    text: tab.name;
+                    checkable: true;
+                    checked: tab.shown;
+                    enabled: tab.can-hide;
+                    activated => { root.tab-shown-changed(tab.id, !tab.shown); root.menu-done(); }
+                }
+            }
+            PopLine { }
+            PopItem {
+                // The tool strip's menu: makes a tab of chosen sections and shows it
+                text: @tr("New tab");
+                activated => {
+                    root.tab-new();
+                    root.tool-chosen(root.tab-made);
+                    root.menu-done();
+                }
+            }
+            if root.tool-menu-custom: PopItem {
+                // The tool strip's menu: takes a tab made by hand off the strip
+                text: @tr("Remove tab");
+                activated => { root.tab-delete(root.tool-menu-id); root.menu-done(); }
+            }
+            PopItem {
+                // The tool strip's menu: opens Settings at its Tabs category
+                text: @tr("Tab settings...");
+                activated => {
+                    if (root.tool-menu-sections.length > 0 && root.tab-editing != root.tool-menu-id) {
+                        root.tab-edit(root.tool-menu-id);
+                    }
+                    root.settings-category = "Editing";
+                    root.settings-category-changed();
+                    if (!root.settings-open) { root.settings-asked(); }
+                }
+            }
         }
     }
     top-bar := TopBar {
@@ -10016,6 +10302,19 @@ export component App inherits Window {
         menu-bar-changed => { root.menu-bar-changed(); }
         section-order-moved: root.section-order-moved;
         section-order-reset => { root.section-order-reset(); }
+        tab-rows: root.tab-rows;
+        tab-sections: root.tab-sections;
+        tab-editing: root.tab-editing;
+        tab-icon-names: root.tab-icon-names;
+        tab-icons: root.tab-icons;
+        tab-shown-changed(id, shown) => { root.tab-shown-changed(id, shown); }
+        tab-section-changed(tab, section, on) => { root.tab-section-changed(tab, section, on); }
+        tab-edit(id) => { root.tab-edit(id); }
+        tab-new => { root.tab-new(); }
+        tab-delete(id) => { root.tab-delete(id); }
+        tab-renamed(id, name) => { root.tab-renamed(id, name); }
+        tab-typed(id, name) => { root.tab-typed(id, name); }
+        tab-icon-picked(id, icon) => { root.tab-icon-picked(id, icon); }
         start-choice <=> root.start-choice;
         start-folder: root.start-folder;
         start-picked(c) => { root.start-picked(c); }

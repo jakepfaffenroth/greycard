@@ -22,11 +22,14 @@ export component TextField inherits Rectangle {
     out property <bool> has-focus: input.has-focus;
     callback accepted(string);
     callback edited(string);
+    /// Enter, or the focus leaving, after the text was edited.
+    callback committed(string);
     /// A key before the field takes it: accept to keep it from the field.
     callback key-pressed(KeyEvent) -> EventResult;
     public function select-all() { input.select-all(); }
     public function set-selection-offsets(start: int, end: int) { input.set-selection-offsets(start, end); }
     public function clear-selection() { input.clear-selection(); }
+    property <bool> dirty;
     // The room each side of the words, and what the caret needs to
     // stay in sight at the field's end.
     property <length> side: root.compact ? Theme.space-2 : Theme.input-side;
@@ -123,8 +126,23 @@ export component TextField inherits Rectangle {
                 font-size: root.font-size;
                 color: Theme.text;
                 vertical-alignment: center;
-                accepted => { root.accepted(self.text); }
-                edited => { root.edited(self.text); }
+                changed has-focus => {
+                    if (!self.has-focus && root.dirty) {
+                        root.dirty = false;
+                        root.committed(root.text);
+                    }
+                }
+                accepted => {
+                    if (root.dirty) {
+                        root.dirty = false;
+                        root.committed(self.text);
+                    }
+                    root.accepted(self.text);
+                }
+                edited => {
+                    root.dirty = true;
+                    root.edited(self.text);
+                }
                 key-pressed(e) => {
                     if (root.key-pressed(e) == EventResult.accept) { return accept; }
                     // The menu key, and Shift+F10 on Windows, open the
@@ -159,6 +177,7 @@ export component TextField inherits Rectangle {
             mouse-cursor: MouseCursor.pointer;
             clicked => {
                 input.text = "";
+                root.dirty = true;
                 root.edited("");
                 input.focus();
             }

@@ -188,6 +188,7 @@ pub(crate) fn window(count: usize) -> App {
     crate::panel::browser::tile_size(&app);
     // The sections in their first order, as a fresh install has them.
     crate::panel::order::show(&app, &Default::default());
+    crate::panel::panels::install(&app);
     crate::sidebars::show(&app);
     app.on_tab_panes(crate::panes::tab);
     app.on_bar_length(grid::bar_length);

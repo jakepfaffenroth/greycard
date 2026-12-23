@@ -7353,6 +7353,7 @@ fn in_hand(app: &App) -> Vec<String> {
 /// the global look. A tool off its button's panel goes down.
 #[test]
 fn a_droppers_button_is_where_its_section_is() {
+    let app = window(1);
     let tabs = [
         "Develop", "Crop", "Masks", "Retouch", "Effects", "Film", "Cull",
     ];
@@ -7373,13 +7374,116 @@ fn a_droppers_button_is_where_its_section_is() {
                     _ => false,
                 };
                 assert_eq!(
-                    dropper_on_tab(kind, tab, masked),
+                    dropper_on_tab(&app, kind, tab, masked),
                     want,
                     "{kind} on {tab}, masked {masked}"
                 );
             }
         }
     }
+}
+
+/// Favorites holding `sections`, as a start with them kept makes it.
+fn favorites_holding(app: &App, sections: &[&str]) {
+    let settings = crate::settings::Settings {
+        custom_tabs: vec![crate::panel::panels::CustomTab {
+            id: crate::panel::panels::FAVORITES.into(),
+            name: String::new(),
+            icon: "star".into(),
+            sections: sections.iter().map(|s| s.to_string()).collect(),
+            key: String::new(),
+        }],
+        ..Default::default()
+    };
+    crate::panel::panels::show(app, &settings);
+}
+
+/// On a custom tab, Favorites here, a dropper's button is there when
+/// the tab holds its section, and never for a mask.
+#[test]
+fn favorites_keep_only_the_pinned_global_droppers() {
+    let app = window(1);
+    app.set_custom_panel(crate::panel::panels::FAVORITES.into());
+    let buttons = [
+        ("White", "white-balance"),
+        ("Curve", "curves"),
+        ("Mixer", "mixer"),
+        ("Negative", "negative"),
+        ("Defringe", "lens"),
+        ("Focus", "lens-blur"),
+        ("Vignette", "vignette"),
+    ];
+    for (expected, section) in buttons {
+        favorites_holding(&app, &[section]);
+        for (kind, _) in buttons {
+            assert_eq!(
+                dropper_on_tab(&app, kind, "Custom", false),
+                kind == expected,
+                "{kind} with {section} pinned"
+            );
+            assert!(!dropper_on_tab(&app, kind, "Custom", true));
+        }
+        assert!(!dropper_on_tab(&app, "Range", "Custom", false));
+    }
+}
+
+/// A sampling pass's section unstarred puts its dropper down, the pass
+/// back, only while Favorites is the tab on show.
+#[test]
+fn unpinning_a_sampling_pass_restores_it_only_on_favorites() {
+    use crate::panel::panels::FAVORITES;
+    let app = window(1);
+    let (_state, _worker) = crate::testing::state_for(&app, crate::testing::folder(1));
+    app.invoke_select(0);
+    let develops = Rc::new(Cell::new(0));
+    let count = develops.clone();
+    app.on_develop_changed(move || count.set(count.get() + 1));
+    for (kind, section) in [("Negative", "negative"), ("Defringe", "lens")] {
+        favorites_holding(&app, &[section]);
+        app.set_panel_tab("Develop".into());
+        app.invoke_pick_started(kind.into());
+        let before = develops.get();
+        app.invoke_toggle_favorite(section.into());
+        assert!(!crate::panel::panels::holds(FAVORITES, section));
+        assert_eq!(app.get_picking(), kind);
+        assert_eq!(develops.get(), before);
+        app.invoke_toggle_favorite(section.into());
+        app.set_custom_panel(FAVORITES.into());
+        app.set_panel_tab("Custom".into());
+        let before = develops.get();
+        app.invoke_toggle_favorite(section.into());
+        assert_eq!(app.get_picking(), "");
+        assert_eq!(develops.get(), before + 1);
+    }
+}
+
+/// Favorites opened from a mask lets the mask go and its Curve pick
+/// with it; on Favorites, unstarring another section keeps the curve's
+/// drag, and unstarring Curves ends it.
+#[test]
+fn the_favorite_curve_drops_the_masks_pick_and_unpinning_ends_its_own_drag() {
+    use crate::panel::panels::FAVORITES;
+    let (app, state, _worker) = a_frame_with_a_mask();
+    favorites_holding(&app, &["curves", "film"]);
+    app.invoke_pick_started("Curve".into());
+    assert!(state.borrow().develop.target.is_some());
+    crate::panel::panels::go_to(&app, FAVORITES);
+    assert_eq!(state.borrow().develop.target, None);
+    assert_eq!(app.get_target(), 0);
+    assert_eq!(app.get_picking(), "");
+
+    app.invoke_pick_started("Curve".into());
+    state.borrow_mut().develop.picking = Some(Picking::Curve {
+        channel: Channel::Rgb,
+        index: 0,
+        y0: 0.0,
+        at: 0.0,
+    });
+    app.invoke_toggle_favorite("film".into());
+    assert_eq!(app.get_picking(), "Curve");
+    app.invoke_toggle_favorite("curves".into());
+    assert_eq!(app.get_picking(), "");
+    assert!(state.borrow().develop.picking.is_none());
 }
 
 /// The Curves section is one element, on Develop and on a mask's

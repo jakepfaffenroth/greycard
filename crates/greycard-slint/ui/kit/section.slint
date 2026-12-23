@@ -95,6 +95,9 @@ export component Section inherits VerticalLayout {
     // the header's other picture-only parts are not. Never dropped for
     // want of room: at the panel's narrowest (280 px) the header holds
     // it with a few letters of the title, which is cut instead.
+    in property <bool> favoritable;
+    in property <bool> favorite;
+    callback favorite-clicked();
     in property <bool> has-reset: false;
     in property <bool> reset-live: true;
     callback reset-clicked();
@@ -319,7 +322,9 @@ export component Section inherits VerticalLayout {
     }
     // Section header band: chevron and title on a raised borderless strip
     // that lightens on hover. Clicking anywhere on the row toggles fold.
-    Rectangle {
+    // Hover is tracked above the row and its controls, Auto and Reset
+    // with them, for the favorite star.
+    header-area := TouchArea {
         height: Theme.section-head;
         Rectangle {
             background: root.lit ? Theme.head-hover : Theme.head;
@@ -410,6 +415,36 @@ export component Section inherits VerticalLayout {
                             text: root.action;
                             enabled: root.action-enabled;
                             clicked => { root.action-clicked(); }
+                        }
+                    }
+                    if root.favoritable: favorite-button := Rectangle {
+                        width: root.reset-width;
+                        border-radius: Theme.radius-sm;
+                        background: star-area.pressed ? Theme.head-control-pressed : star-area.has-hover ? Theme.head-control : transparent;
+                        accessible-role: button;
+                        accessible-label: star-area.words;
+                        accessible-description: root.title;
+                        accessible-action-default => { root.favorite-clicked(); }
+                        // Shown while the header is under the pointer, and
+                        // coloured then as the eye is (`Eye`): filled at
+                        // the eye's weight when starred, an outline faded
+                        // when not. Kept in the layout so the title and
+                        // actions stay put.
+                        Image {
+                            opacity: header-area.has-hover ? 1 : 0;
+                            source: root.favorite ? @image-url("../icons/star.svg")
+                                : @image-url("../icons/star-outline.svg");
+                            colorize: star-area.has-hover ? Theme.text
+                                : root.favorite ? Theme.text-secondary : Theme.text-muted;
+                            width: Theme.icon;
+                            height: Theme.icon;
+                            x: (parent.width - self.width) / 2;
+                            y: (parent.height - self.height) / 2;
+                        }
+                        star-area := TipArea {
+                            words: root.favorite ? @tr("Remove from favorites") : @tr("Add to favorites");
+                            mouse-cursor: MouseCursor.pointer;
+                            clicked => { root.favorite-clicked(); }
                         }
                     }
                     // Cut first, so a long one (a version's name) never
@@ -841,7 +876,13 @@ export component SectionSlot inherits Rectangle {
     callback resize-dragged(length);
     callback resize-evened();
     callback consider(int, length);
+    /// Drawn though hidden from its tab, since it holds an edit no tab
+    /// on show does (`panel::panels`): faded, in a dashed box, with
+    /// `ghost-note` on its top edge.
+    in property <bool> ghost: false;
+    in property <string> ghost-note;
     out property <bool> shown: inner.preferred-height > 0;
+    opacity: root.ghost && root.shown ? 0.7 : 1;
     min-height: content.min-height;
     preferred-height: content.preferred-height;
     max-height: content.max-height;
@@ -874,6 +915,52 @@ export component SectionSlot inherits Rectangle {
         started => { root.resize-started(); }
         dragged(d) => { root.resize-dragged(d); }
         evened => { root.resize-evened(); }
+    }
+    // The hidden section's box: dashes down each side and along its
+    // top and its foot (which holds the gap under the section).
+    if root.ghost && root.shown: Rectangle {
+        property <length> dash: 4px;
+        property <length> pitch: 8px;
+        for k in Math.floor(root.width / self.pitch): Rectangle {
+            x: k * parent.pitch;
+            y: 0;
+            width: parent.dash;
+            height: 1px;
+            background: Theme.text-muted;
+        }
+        for k in Math.floor(root.width / self.pitch): Rectangle {
+            x: k * parent.pitch;
+            y: root.height - Theme.space-2;
+            width: parent.dash;
+            height: 1px;
+            background: Theme.text-muted;
+        }
+        for k in Math.floor((root.height - Theme.space-2) / self.pitch): Rectangle {
+            x: 0;
+            y: k * parent.pitch;
+            width: 1px;
+            height: parent.dash;
+            background: Theme.text-muted;
+        }
+        for k in Math.floor((root.height - Theme.space-2) / self.pitch): Rectangle {
+            x: root.width - 1px;
+            y: k * parent.pitch;
+            width: 1px;
+            height: parent.dash;
+            background: Theme.text-muted;
+        }
+        if root.ghost-note != "": Rectangle {
+            x: root.width - self.width - Theme.space-5;
+            y: -self.height / 2;
+            width: note.preferred-width + 2 * Theme.space-1;
+            height: note.preferred-height;
+            background: Theme.surface;
+            note := Text {
+                text: root.ghost-note;
+                font-size: Theme.font-xs;
+                color: Theme.text-secondary;
+            }
+        }
     }
     // The drop's line: on the section's top edge, or under the last
     // one's foot.

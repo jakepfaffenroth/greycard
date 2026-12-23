@@ -132,6 +132,29 @@ panel". The word goes when you click, press a key, or scroll.
 - Some sections also have a **Reset** button in their body.
 - A section marked "raw only" does nothing on a JPEG, PNG, or TIFF.
 
+### Favorites
+
+**Favorites** is a tab for the sections you use most. It starts empty
+and hidden, in the group of hidden tabs at the foot of the right tool
+strip.
+
+Click the star in a section's heading on **Edit**, **Effects**,
+**Film**, or a custom tab to add the section. The first star shows
+the tab: click the star in the strip to open it. For example, star
+**LIGHT**, **FILM**, and **GRAIN** to work on all three without
+changing tabs. Drag the headings into any order. The other tabs keep
+their own order. With **WHITE BALANCE** starred, **W** picks a
+neutral without leaving Favorites. Masks has no stars: its sections
+stay on Masks.
+
+These are the same controls, including their folds and resets. Click
+a lit star to remove a section without undoing its edits. The tab
+stays when you remove the last one. To hide it, right-click it in
+the strip, drag it into the hidden group, or use **DEVELOP TABS** in
+**Settings > Editing**.
+You can also choose and order its sections there, and give it a key
+in **Settings > Keys**. It cannot be renamed or removed.
+
 ## Look
 
 **LOOK** is the first section, since a look is usually the first

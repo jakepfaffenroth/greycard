@@ -572,6 +572,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     show_presets_picker(&app, &remembered.shared.export_presets, preset.as_deref());
     show_folds(&app, &remembered.collapsed, &remembered.unfolded);
     crate::panel::order::show(&app, &remembered.section_orders);
+    crate::panel::panels::show(&app, &remembered);
     crate::panel::shares::show(&app, &remembered.shares);
     crate::panel::sizes::show(&app, &remembered);
     app.set_scope(opening_scope(&cli, &remembered).name().into());
@@ -2919,6 +2920,11 @@ fn merged(
         collapsed: _,
         unfolded: _,
         section_orders: _,
+        hidden_sections,
+        hidden_tabs,
+        custom_tabs,
+        tab_order,
+        favorite_sections,
         shares: _,
         grid_cell: _,
         lightbox_across: _,
@@ -2953,6 +2959,11 @@ fn merged(
     settings.shared.models_folder = models_folder;
     settings.one_section = one_section;
     settings.strip_centered = strip_centered;
+    // Written as Settings' Tabs changes them (`panel::panels`).
+    settings.hidden_sections = hidden_sections;
+    settings.hidden_tabs = hidden_tabs;
+    settings.custom_tabs = custom_tabs;
+    settings.tab_order = tab_order;
     settings.exported = exported;
     settings.export_recent_presets = export_recent_presets;
     settings.edit_in = edit_in;
@@ -2964,6 +2975,8 @@ fn merged(
     settings.lenses_declined = lenses_declined;
     settings.models_asked = models_asked;
     settings.rawtherapee_answered = rawtherapee_answered;
+    // Read into Favorites once (`panel::panels`); the file's.
+    settings.favorite_sections = favorite_sections;
     settings.preset_favorites = preset_favorites;
     settings.preset_folds = preset_folds;
     settings.thumb_cache_mb = thumb_cache_mb;
@@ -3287,6 +3300,12 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         collapsed: read_folds(app),
         unfolded: read_unfolded(app),
         section_orders: crate::panel::order::read(app),
+        // The file's, put back by `merged`.
+        hidden_sections: Default::default(),
+        hidden_tabs: Vec::new(),
+        custom_tabs: Vec::new(),
+        tab_order: Vec::new(),
+        favorite_sections: Vec::new(),
         shares: crate::panel::shares::read(app),
         // Written as the switch is flipped; the caller keeps the file's.
         one_section: false,

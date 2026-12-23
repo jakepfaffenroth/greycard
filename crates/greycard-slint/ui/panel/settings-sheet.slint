@@ -28,7 +28,8 @@
 // version and the tip jar, the check for a newer release, and where
 // greycard keeps its files.
 import { Theme } from "../theme.slint";
-import { BindRow, CacheLine, ModelLine } from "../structs.slint";
+import { BindRow, CacheLine, ModelLine, TabRow, TabSectionRow } from "../structs.slint";
+import { Check } from "carry-list.slint";
 import { Toggle, PanelButton, Segmented, ScrollPane, Meter, Heading, Rule, IconChoice, TextField } from "../controls.slint";
 
 // The Language row's first choice, in the window's language: the Rust
@@ -165,6 +166,26 @@ export component SettingsSheet inherits Rectangle {
     // button that puts them all back.
     in property <bool> section-order-moved;
     callback section-order-reset();
+    /// The Tabs category: Develop's tabs, built-in and made by hand,
+    /// the sections of the one being edited (`tab-editing`, its id, or
+    /// empty), and the icons a made tab may take, by key and picture.
+    in property <[TabRow]> tab-rows;
+    in property <[TabSectionRow]> tab-sections;
+    in property <string> tab-editing;
+    in property <[string]> tab-icon-names;
+    in property <[image]> tab-icons;
+    /// A tab shown on the tool strip or hidden, by id.
+    callback tab-shown-changed(string, bool);
+    /// A section switched on or off in a tab: the tab's id, the section's.
+    callback tab-section-changed(string, string, bool);
+    /// A tab's sections asked for, or put away when they are showing.
+    callback tab-edit(string);
+    callback tab-new();
+    callback tab-delete(string);
+    callback tab-renamed(string, string);
+    /// A custom tab's name as it is typed, kept before the row redraws.
+    callback tab-typed(string, string);
+    callback tab-icon-picked(string, string);
     /// Where a launch opens: "Last folder" or "Chosen folder", as the
     /// row spells it, and the chosen folder as shown. The host sets
     /// the choice once the chooser answers: a click on "Chosen folder"
@@ -444,7 +465,7 @@ export component SettingsSheet inherits Rectangle {
         height: min(
             max(column.preferred-height, root.category == "Library" ? library.preferred-height
                 : root.category == "Editing" ? editing.preferred-height
-                : root.category == "Export" ? export.preferred-height
+                                : root.category == "Export" ? export.preferred-height
                 : root.category == "Models" ? models.preferred-height
                 : root.category == "Keys" ? keys.preferred-height
                 : root.category == "About" ? about.preferred-height
@@ -596,7 +617,7 @@ export component SettingsSheet inherits Rectangle {
                         content-width: root.pane-w;
                         content-height: root.category == "Library" ? library.preferred-height
                             : root.category == "Editing" ? editing.preferred-height
-                            : root.category == "Export" ? export.preferred-height
+                                                        : root.category == "Export" ? export.preferred-height
                             : root.category == "Models" ? models.preferred-height
                             : root.category == "Keys" ? keys.preferred-height
                             : root.category == "About" ? about.preferred-height
@@ -1305,6 +1326,141 @@ export component SettingsSheet inherits Rectangle {
                                         color: Theme.text-muted;
                                         wrap: word-wrap;
                                     }
+                                }
+                            }
+                            // Settings, Editing: the heading over Develop's tabs, in capitals
+                            tabs-heading := Heading { text: @tr("DEVELOP TABS"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                Text {
+                                    // Settings, Tabs: what hiding a section does, and what a new tab holds
+                                    text: @tr("A hidden section still applies its settings. A new tab gathers sections from Edit, Effects, and Film.");
+                                    font-size: Theme.font-xs;
+                                    color: Theme.text-muted;
+                                    wrap: word-wrap;
+                                }
+                                for row in root.tab-rows: VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    // A tab's row: a click on it opens its sections under
+                                    // it, or puts them away, as a fold does. The name field,
+                                    // Show, and Remove take their own clicks.
+                                    tab-head := Rectangle {
+                                        height: Theme.input-height;
+                                        accessible-role: button;
+                                        accessible-label: row.name;
+                                        accessible-expandable: row.can-edit;
+                                        accessible-expanded: root.tab-editing == row.id;
+                                        accessible-action-default => { if (row.can-edit) { root.tab-edit(row.id); } }
+                                        tab-touch := TouchArea {
+                                            enabled: row.can-edit;
+                                            mouse-cursor: row.can-edit ? MouseCursor.pointer : MouseCursor.default;
+                                            clicked => { root.tab-edit(row.id); }
+                                        }
+                                        HorizontalLayout {
+                                            spacing: Theme.space-2;
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Image {
+                                                    accessible-role: none;
+                                                    // Down while open, right while shut.
+                                                    source: root.tab-editing == row.id ? @image-url("../icons/chevron-down.svg") : @image-url("../icons/chevron-right.svg");
+                                                    width: Theme.icon;
+                                                    height: Theme.icon;
+                                                    opacity: row.can-edit ? 1 : 0;
+                                                    colorize: tab-touch.has-hover ? Theme.text : Theme.text-secondary;
+                                                }
+                                            }
+                                            VerticalLayout {
+                                                alignment: center;
+                                                Image {
+                                                    accessible-role: none;
+                                                    source: row.icon;
+                                                    width: Theme.icon;
+                                                    height: Theme.icon;
+                                                    colorize: row.shown ? Theme.text-secondary : Theme.text-muted;
+                                                }
+                                            }
+                                            if row.custom: TextField {
+                                                text: row.name;
+                                                name: row.name;
+                                                edited(t) => { root.tab-typed(row.id, t); }
+                                                committed(t) => { root.tab-renamed(row.id, t); }
+                                            }
+                                            if !row.custom: Text {
+                                                accessible-role: none;
+                                                text: row.name;
+                                                horizontal-stretch: 1;
+                                                color: row.shown ? Theme.text : Theme.text-muted;
+                                                font-size: Theme.font-sm;
+                                                vertical-alignment: center;
+                                                overflow: elide;
+                                            }
+                                            if row.can-hide: Toggle {
+                                                width: 72px;
+                                                // Settings, Tabs: whether a built-in tab stands on the tool strip
+                                                label: @tr("Show");
+                                                follows: true;
+                                                checked: row.shown;
+                                                toggled => { root.tab-shown-changed(row.id, !row.shown); }
+                                            }
+                                            if row.custom: PanelButton {
+                                                // Settings, Tabs: takes a tab made by hand off the list
+                                                text: @tr("Remove");
+                                                side-padding: Theme.space-2;
+                                                destructive: true;
+                                                clicked => { root.tab-delete(row.id); }
+                                            }
+                                        }
+                                    }
+                                    if row.custom: HorizontalLayout {
+                                        padding-left: 2 * (Theme.icon + Theme.space-2);
+                                        spacing: Theme.space-2;
+                                        icon-words := Text {
+                                            accessible-role: none;
+                                            // Settings, Tabs: the label before a made tab's icon choice
+                                            text: @tr("Icon");
+                                            width: root.label-w;
+                                            color: Theme.text;
+                                            font-size: Theme.font-sm;
+                                            vertical-alignment: center;
+                                        }
+                                        IconChoice {
+                                            width: 160px;
+                                            name: icon-words.text;
+                                            options: root.tab-icon-names;
+                                            icons: root.tab-icons;
+                                            current: row.icon-name;
+                                            selected(v) => { root.tab-icon-picked(row.id, v); }
+                                        }
+                                        Rectangle { horizontal-stretch: 1; }
+                                    }
+                                    // The tab's sections, in columns that read down.
+                                    if root.tab-editing == row.id: HorizontalLayout {
+                                        padding-left: Theme.icon + Theme.space-2;
+                                        spacing: Theme.space-3;
+                                        for col in 3: VerticalLayout {
+                                            horizontal-stretch: 1;
+                                            alignment: start;
+                                            for section in root.tab-sections: Check {
+                                                // Rows of other columns take no room here.
+                                                visible: section.col == col;
+                                                height: section.col == col ? 24px : 0px;
+                                                label: section.name;
+                                                a11y: section.name;
+                                                state: section.on ? 2 : 0;
+                                                toggled => { root.tab-section-changed(row.id, section.id, !section.on); }
+                                            }
+                                        }
+                                    }
+                                }
+                                HorizontalLayout {
+                                    PanelButton {
+                                        // Settings, Tabs: makes a tab of chosen sections
+                                        text: @tr("New tab");
+                                        clicked => { root.tab-new(); }
+                                    }
+                                    Rectangle { horizontal-stretch: 1; }
                                 }
                             }
                         }

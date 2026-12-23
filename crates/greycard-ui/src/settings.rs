@@ -163,6 +163,44 @@ pub struct Settings {
         skip_serializing_if = "std::collections::BTreeMap::is_empty"
     )]
     pub section_orders: std::collections::BTreeMap<String, Vec<String>>,
+    /// Develop's tabs as laid out on Settings' Tabs (`panel::panels`):
+    /// a built-in view's hidden sections by view, the built-in tabs off
+    /// the tool strip by id, and the custom tabs. Each read leniently,
+    /// and written only once it says something.
+    #[serde(
+        default,
+        deserialize_with = "orders_leniently",
+        skip_serializing_if = "std::collections::BTreeMap::is_empty"
+    )]
+    pub(crate) hidden_sections: std::collections::BTreeMap<String, Vec<String>>,
+    #[serde(
+        default,
+        deserialize_with = "strings_leniently",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub(crate) hidden_tabs: Vec<String>,
+    #[serde(
+        default,
+        deserialize_with = "custom_tabs_leniently",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub(crate) custom_tabs: Vec<crate::panel::panels::CustomTab>,
+    /// Develop's tabs' order on the tool strip, by id, once dragged.
+    #[serde(
+        default,
+        deserialize_with = "strings_leniently",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub(crate) tab_order: Vec<String>,
+    /// The sections starred for Favorites while it was a list of its
+    /// own: read once into the Favorites tab (`panel::panels`), then
+    /// left empty.
+    #[serde(
+        default,
+        deserialize_with = "strings_leniently",
+        skip_serializing_if = "Vec::is_empty"
+    )]
+    pub favorite_sections: Vec<String>,
     /// The left pane's lists' weights in sharing its height, by
     /// section name, as the gaps between them were last dragged; a
     /// list not named weighs one. Read leniently: a weight that is no
@@ -827,6 +865,32 @@ where
     }
 }
 
+/// The custom tabs of a file edited by hand: each that reads as a tab
+/// kept, anything else in the list left out, and a value that is no
+/// list read as none.
+fn custom_tabs_leniently<'de, D>(d: D) -> Result<Vec<crate::panel::panels::CustomTab>, D::Error>
+where
+    D: serde::Deserializer<'de>,
+{
+    match serde_json::Value::deserialize(d)? {
+        serde_json::Value::Array(list) => Ok(list
+            .into_iter()
+            .filter_map(|v| match serde_json::from_value(v.clone()) {
+                Ok(tab) => Some(tab),
+                Err(e) => {
+                    tracing::warn!("settings: custom_tabs: {v} is not a tab ({e}); left out");
+                    None
+                }
+            })
+            .collect()),
+        serde_json::Value::Null => Ok(Vec::new()),
+        other => {
+            tracing::warn!("settings: custom_tabs is {other}, not a list; none");
+            Ok(Vec::new())
+        }
+    }
+}
+
 /// Each view's order of sections by its name, a view whose order is
 /// no list of names left out (so it shows its first order) and a
 /// `section_orders` that is no map read as none, so a hand edit never
@@ -1100,6 +1164,11 @@ impl Default for Settings {
             collapsed: Vec::new(),
             unfolded: Vec::new(),
             section_orders: Default::default(),
+            hidden_sections: Default::default(),
+            hidden_tabs: Vec::new(),
+            custom_tabs: Vec::new(),
+            tab_order: Vec::new(),
+            favorite_sections: Vec::new(),
             shares: Default::default(),
             one_section: false,
             strip_centered: false,
@@ -1936,6 +2005,11 @@ mod tests {
             collapsed: vec!["grain".into(), "demosaic".into()],
             unfolded: vec!["negative".into()],
             section_orders: Default::default(),
+            hidden_sections: Default::default(),
+            hidden_tabs: Vec::new(),
+            custom_tabs: Vec::new(),
+            tab_order: Vec::new(),
+            favorite_sections: vec!["grain".into(), "light".into()],
             shares: [("presets".to_string(), 1.5), ("history".to_string(), 0.5)].into(),
             one_section: true,
             strip_centered: true,
