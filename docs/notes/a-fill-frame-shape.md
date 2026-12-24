@@ -4,9 +4,12 @@ A mask over all of the picture had to be brushed in, or made by
 inverting a shape too small to see. **Fill frame**, under **Add a
 shape**, is a shape like the others: one everywhere, edge to edge, in
 at one press with nothing to draw and nothing to set. It joins by its
-mode, has its own switch and invert, and takes a brush's Subtract as
-any shape does, which is the use for it: everything, less what is
-painted out.
+mode and has its own switch and invert.
+
+The use for it is an adjustment over the whole picture that is still in
+a mask: a preset whose edits sit in one leaves the global sliders at the
+baseline. Everything less a few shapes is not the reason: those shapes
+added and the mask inverted already give the same mask.
 
 **Why a shape, and not Invert on an empty mask.** That was the first
 idea. §81 made an empty mask nothing, inverted or not, so that switching
