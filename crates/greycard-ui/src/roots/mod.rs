@@ -95,7 +95,7 @@ pub(crate) use self::{
         read_view_now, refresh_view,
     },
     volumes::listen,
-    watcher::{came_back, poll_every, restart_poll, start, watch_again},
+    watcher::{came_back, look_while_offline, poll_every, restart_poll, start, watch_again},
 };
 use crate::worker::Worker;
 use crate::{App, RootChip, Shared, chooser, tr};
@@ -166,6 +166,13 @@ pub(crate) struct Library {
     /// how often; none for never.
     pub(crate) poll: Option<Poll>,
     pub(crate) poll_every: Option<Duration>,
+    /// The look for the roots offline to answer again, whatever
+    /// `poll_every` says; none while no root is
+    /// ([`watcher::look_while_offline`]).
+    pub(crate) back_look: Option<Poll>,
+    /// Since when each of those has been offline, shared with the look:
+    /// how often each is looked at goes by it.
+    pub(crate) aways: Arc<Mutex<watcher::Aways>>,
     /// A view asked for before the window could read the index.
     pub(crate) wanted: Option<View>,
     /// A capture waits for the view the command line asked for.

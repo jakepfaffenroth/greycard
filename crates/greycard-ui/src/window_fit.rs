@@ -17,6 +17,7 @@ use crate::App;
 
 pub(crate) mod full_screen;
 pub(crate) mod kept;
+pub(crate) mod least;
 pub(crate) mod menu_bar;
 pub(crate) mod scale;
 #[cfg(target_os = "macos")]
@@ -131,6 +132,8 @@ pub(crate) struct Handler {
     slot: Slot,
     done: bool,
     follow: scale::Follow,
+    /// The least winit holds the window to, on Windows.
+    least: Option<std::rc::Rc<least::Least>>,
     memory: kept::Memory,
     /// A maximize asked again once the window is shown (X11).
     maximize_owed: bool,
@@ -148,6 +151,7 @@ pub(crate) fn handler(scale: Scale, memory: kept::Memory) -> (Handler, Slot) {
         slot: slot.clone(),
         done: false,
         follow: scale::Follow::new(scale),
+        least: None,
         memory,
         maximize_owed: false,
         full_owed: None,
@@ -234,7 +238,20 @@ impl slint::winit_030::CustomApplicationHandler for Handler {
         let (Some(w), Some(slint_window)) = (winit_window, slint_window) else {
             return slint::winit_030::EventResult::Propagate;
         };
-        if !(self.memory.on || self.maximize_owed) || !main(slint_window) {
+        let main = main(slint_window);
+        if scale::WINDOWS && main {
+            // By the window's first event it has its least from Slint, in
+            // pixels: ours is watched for from here on.
+            let scale = self.follow.scale();
+            let app = self.slot.borrow().as_ref().and_then(|w| w.upgrade());
+            if let (None, Some(app)) = (&self.least, app) {
+                self.least = Some(least::Least::watch(&app, scale));
+            }
+            if let Some(least) = &self.least {
+                least.event(least::is_normal(w));
+            }
+        }
+        if !(self.memory.on || self.maximize_owed) || !main {
             return slint::winit_030::EventResult::Propagate;
         }
         let step = owed(

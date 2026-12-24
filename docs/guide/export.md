@@ -236,6 +236,7 @@ pattern, text with these tokens in it:
 | `{date:%Y%m%d}` | the day by `%Y`, `%y`, `%m`, and `%d` (`%%` for a `%`): `20261031` |
 | `{date:%Y%m%d-%H%M%S}` | the time it was taken too, by `%H`, `%M`, and `%S`: `20261031-143005`, so frames from several cameras sort by time; midnight when only the day is known |
 | `{camera}` | the camera's make and model, as the import shows it, or "Unknown camera" |
+| `{title}` | the frame's **Title** from METADATA, or the original file name for a frame without one |
 
 So `Trip {date} {seq}` names a set of twelve `Trip 2026-10-31 01.jpg`
 to `Trip 2026-10-31 12.jpg`. The day is the capture time with any
@@ -258,6 +259,12 @@ This extra read can slow naming, especially for files on a network drive.
 `{total}` counts the batch when it is queued, including any frames later
 skipped or not written. Each queued batch has its own total. Use
 `({seq} of {total})` to number an export set, such as `(01 of 12)`.
+
+A frame with no title has its original file name in the title's place:
+`{date}_{title}` writes `2026-10-31_Dusk.jpg` for a frame titled Dusk and
+`2026-10-31_IMG_0001.jpg` for one with no title. Frames that share a
+title are numbered: `Dusk.jpg`, `Dusk-1.jpg`. A title too long for a file
+name is cut, and the rest of the pattern is kept.
 
 A `/` in the pattern makes a folder under the destination:
 `{yyyy}/{mm}/{date}-{name}` writes `2026/10/2026-10-31-IMG_0001.jpg`,
@@ -314,22 +321,33 @@ The name must go down from the raw's folder. A full path, or one with
 **If it exists** decides:
 
 - **Increment** writes beside it as `IMG_0001-1.jpg`.
-- **Overwrite** replaces it.
+- **Overwrite** replaces it, whatever it is, a file that another
+  program puts at the name while the frame is being developed too.
 - **Overwrite if changed** passes over a file that is already what
   this export would write, and writes over a file greycard made that
   is out of date, such as after you edited the frame, without asking.
-  A file greycard did not make is asked about on the menu below,
-  where **Keep both** writes beside it. A frame whose last export was
+  A file greycard did not make, or cannot prove it made, is asked
+  about on the menu below, where **Keep both** writes beside it. The
+  queue and the command line do not ask: they write beside it, and the
+  next run passes over or updates that new file rather than adding
+  another. greycard proves a file by the frame's own export record, so
+  it cannot prove an export made before 0.14.0, one changed since by
+  another program, or one from the command line with `--no-sidecars` or
+  with a setting such as `--exposure` in place of the frame's edit.
+  Under those two, each run adds another copy. A file that another
+  program puts at the name while the frame is being developed is
+  treated the same way. A frame whose last export was
   made without something its edit names, such as a model that was not
   downloaded, is never passed over.
 - **Skip** leaves it and writes nothing.
 
 Under **Overwrite**, greycard first checks for files it would replace;
-under **Overwrite if changed**, for files it did not make.
+under **Overwrite if changed**, for files it cannot prove it made.
 If any are there, a menu lists every one by its full path and asks:
 
 - **Keep both** (the default, and what Enter does) writes each new
-  file beside the old one under the next free name.
+  file beside the old one under the next free name. It never writes
+  over an earlier copy, so answering it again adds another file.
 - **Overwrite**, in red, replaces them. Only a click reaches it.
 - **Cancel** or Esc exports nothing.
 

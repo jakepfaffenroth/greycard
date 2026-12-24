@@ -320,6 +320,7 @@ pub(super) fn take_offline(
     // The tiles' dimming follows, and a root back online has its
     // frames' pictures asked for again.
     let was = std::mem::replace(&mut st.views.library.offline, now.clone());
+    super::look_while_offline(st);
     rows::roots_changed(st, worker, &was, &now);
     // The frame on screen follows to the archive's copy when its own
     // root went (§233).
