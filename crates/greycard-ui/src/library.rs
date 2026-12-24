@@ -1097,21 +1097,29 @@ thread_local! {
     /// How long the busy handler of this thread's connection waits on a
     /// held lock before the query answers busy.
     static LANE_LOCK_WAIT: std::cell::Cell<Duration> = const { std::cell::Cell::new(LOCK_WAIT) };
+    /// When the wait it is in began.
+    static LANE_WAITS_SINCE: std::cell::Cell<Option<Instant>> = const { std::cell::Cell::new(None) };
 }
 
 /// The lane's connection's busy handler: says the pass is moving, and
-/// waits a moment, up to [`LANE_LOCK_WAIT`] in all.
+/// waits a moment, up to [`LANE_LOCK_WAIT`] in all, by the clock: a sleep
+/// may run to several times what it was asked for. `tries` is 0 at the
+/// start of each wait.
 fn lane_busy(tries: i32) -> bool {
     LANE_BEAT.with(|b| {
         if let Some(beat) = &*b.borrow() {
             beat();
         }
     });
-    const MOMENT: Duration = Duration::from_millis(10);
-    if MOMENT * tries.unsigned_abs() >= LANE_LOCK_WAIT.get() {
+    let since = LANE_WAITS_SINCE
+        .get()
+        .filter(|_| tries > 0)
+        .unwrap_or_else(Instant::now);
+    LANE_WAITS_SINCE.set(Some(since));
+    if since.elapsed() >= LANE_LOCK_WAIT.get() {
         return false;
     }
-    std::thread::sleep(MOMENT);
+    std::thread::sleep(Duration::from_millis(10));
     true
 }
 

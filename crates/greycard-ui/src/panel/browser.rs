@@ -1371,7 +1371,7 @@ pub(crate) fn camera_tag(st: &mut State, c: usize) -> Option<Orientation> {
 /// cannot carry placed work with it.
 pub(crate) fn frame_aspect(st: &mut State, cell: usize) -> Option<f32> {
     let turn = st.sidecar_at(cell).map_or(0, |s| s.turn);
-    let aspect = |(w, h): (u32, u32)| (w > 0 && h > 0).then(|| w as f32 / h as f32);
+    let aspect = |(w, h): (u32, u32)| (w > 0 && h > 0).then_some(w as f32 / h as f32);
     if let Some(a) = stance(st, cell)
         .and_then(|s| s.shown_size(turn))
         .and_then(aspect)
@@ -1416,7 +1416,7 @@ pub(crate) fn header_shape(frame: &Path, turn: u8) -> Option<f32> {
     let (w, h) = greycard_core::decode::stance_path(frame)
         .ok()?
         .shown_size(turn % 4)?;
-    (w > 0 && h > 0).then(|| w as f32 / h as f32)
+    (w > 0 && h > 0).then_some(w as f32 / h as f32)
 }
 
 /// Give a sidecar the frame's shape

@@ -2188,7 +2188,7 @@ fn focus_point_of(source: &RawSource, area: (usize, usize)) -> Option<crate::raw
 pub(crate) fn shot_of(metadata: &RawMetadata) -> Shot {
     let rational = |r: &::rawler::formats::tiff::Rational| {
         (r.d != 0)
-            .then(|| r.n as f32 / r.d as f32)
+            .then_some(r.n as f32 / r.d as f32)
             .filter(|v| v.is_finite() && *v > 0.0)
     };
     fn text(s: &Option<String>) -> Option<String> {
@@ -2978,6 +2978,9 @@ fn as_shot(wb: [f32; 4]) -> Option<[f64; 3]> {
     }
 }
 
+// The rest of the file comes after the tests; moving either is a diff of
+// its own.
+#[allow(clippy::items_after_test_module)]
 #[cfg(test)]
 mod tests {
     use super::*;

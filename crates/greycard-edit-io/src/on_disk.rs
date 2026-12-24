@@ -54,7 +54,7 @@ pub fn frame_shape(frame: &Path, turn: u8) -> Option<f32> {
     let (w, h) = greycard_core::decode::stance_path_unmapped(frame)
         .ok()?
         .shown_size(turn % 4)?;
-    (w > 0 && h > 0).then(|| w as f32 / h as f32)
+    (w > 0 && h > 0).then_some(w as f32 / h as f32)
 }
 
 #[cfg(test)]

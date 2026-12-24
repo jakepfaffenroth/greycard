@@ -636,6 +636,7 @@ pub fn probe_file(file: &Path, seq: usize) -> (Fields, Option<greycard_core::dec
         total: 0,
         date_seq: 1,
         folder: String::new(),
+        title: String::new(),
     };
     (fields, body)
 }
@@ -2129,6 +2130,7 @@ fn sample() -> Fields {
         total: 0,
         date_seq: 1,
         folder: "100CANON".into(),
+        title: String::new(),
     }
 }
 

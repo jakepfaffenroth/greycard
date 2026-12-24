@@ -860,6 +860,19 @@ fn a_locked_library_is_an_error_in_the_pass_not_an_empty_folder() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// The passes' wait for the library's lock ends by the clock, not by how
+/// many sleeps it took: here two tries take longer than the wait, as on a
+/// busy machine. The next wait has its whole time again.
+#[test]
+fn the_wait_for_a_locked_library_is_by_the_clock() {
+    let wait = Duration::from_millis(200);
+    LANE_LOCK_WAIT.set(wait);
+    assert!(lane_busy(0));
+    std::thread::sleep(wait);
+    assert!(!lane_busy(1), "given up, on the second try");
+    assert!(lane_busy(0), "a wait of its own");
+}
+
 /// A guard with a short wait for the library's lock, on the indexer's
 /// connection and the passes' alike, that answers a write kept out for
 /// `writes_for`.
