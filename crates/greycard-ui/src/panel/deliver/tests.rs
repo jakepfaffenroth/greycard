@@ -6040,7 +6040,7 @@ fn an_unlisted_frame_exports_the_words_an_open_of_it_shows() {
     let (opened, _) = greycard_edit_io::on_disk::load_sidecar_said(
         &source,
         Some(greycard_edit::Placement::Beside),
-        Default::default(),
+        &Default::default(),
         greycard_edit_io::on_disk::frame_shape,
         greycard_edit_io::on_disk::Lift::Read,
     );
@@ -6106,7 +6106,7 @@ fn an_unlisted_frames_read_for_its_words_never_opens_the_raw() {
     let before = reads_of(&raw);
     let (opened, _) = greycard_edit_io::on_disk::read_sidecar_fresh(
         &raw,
-        Default::default(),
+        &Default::default(),
         greycard_edit_io::on_disk::frame_shape,
         greycard_edit_io::on_disk::Lift::Left,
     );
@@ -6232,7 +6232,7 @@ fn an_unread_frame_exports_the_words_inside_its_file() {
     {
         let mut st = state.borrow_mut();
         st.window.write_sidecars = true;
-        let held = crate::rows::from_row(&source, &row, true, Default::default());
+        let held = crate::rows::from_row(&source, &row, true, &Default::default());
         st.sidecars[0] = held.sidecar;
         st.from_row[0] = held.from_row;
     }

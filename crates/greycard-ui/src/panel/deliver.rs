@@ -2495,13 +2495,14 @@ fn sidecar_beside(st: &State, source: &Path) -> greycard_edit::Sidecar {
         );
     }
     match st.window.sidecars() {
-        Some(_) if offline.is_none() => read_words(source, fresh, inside),
+        Some(_) if offline.is_none() => read_words(source, &fresh, inside),
         _ => {
             let knows = greycard_library::held::Knows {
                 lift: Lift::Left,
                 stars: CameraStars::Given(Box::new(inside)),
+                owed: false,
             };
-            greycard_library::held::from_disk_knowing(source, None, fresh, |_, _| None, knows)
+            greycard_library::held::from_disk_knowing(source, None, &fresh, |_, _| None, knows)
                 .sidecar
         }
     }

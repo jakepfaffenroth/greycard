@@ -1450,7 +1450,7 @@ pub fn scene_framed(
         for y in 0..h {
             for x in 0..w {
                 let (u, v) = position(x, y);
-                out.push(g.at(u * sw, v * sw));
+                out.push(g.at(u * sw, v * sw, finish::guide_luminance(image.pixel(x, y))));
             }
         }
         out

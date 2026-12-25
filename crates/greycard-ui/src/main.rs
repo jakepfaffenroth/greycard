@@ -857,6 +857,8 @@ impl State {
                 xmp_sidecars: false,
                 placement: greycard_edit::Placement::Beside,
                 lens_on_new: true,
+                default_preset: String::new(),
+                starts: Default::default(),
                 author: String::new(),
                 copyright: String::new(),
                 deletes_allowed: false,
@@ -1070,6 +1072,7 @@ impl State {
                 live: None,
                 send_now: false,
                 held_reduced: Default::default(),
+                held_in_full: false,
                 save_timer: slint::Timer::default(),
                 moving: None,
                 checked: Vec::new(),
@@ -1304,6 +1307,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::sync::install(app, &state, &worker);
     panel::menu::install(app, &state, &worker);
     panel::strip_bar::install(app, &state, &worker);
+    panel::strip_look::install(app, &state);
     panel::pop_menu::install(app);
     picture_tip::install(app, &state);
     toast::install(app, &state.borrow().window.toasts);

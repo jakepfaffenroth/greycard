@@ -166,6 +166,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             subfolder: cli.subfolder.clone().unwrap_or_default(),
             name: cli.name.clone().unwrap_or_else(|| "{name}".into()),
             preset: None,
+            // As the settings say, read by the import itself.
+            fresh: Default::default(),
             backup: cli.backup.clone(),
             library: cli
                 .library
@@ -656,6 +658,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     app.set_one_section(remembered.one_section);
     app.set_strip_centered(remembered.strip_centered);
     app.set_filter_bar(remembered.filter_bar);
+    crate::panel::strip_look::show(&app, remembered.strip_look);
     crate::panel::filter_columns::show_tabs(&app, &remembered);
     app.set_actual_pixels(remembered.actual_pixels);
     app.set_keep_zoom(remembered.keep_zoom);
@@ -874,6 +877,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         st.window.xmp_sidecars = xmp_sidecars;
         st.window.placement = placement;
         st.window.lens_on_new = remembered.shared.lens_on_new;
+        st.window.default_preset = remembered.shared.default_preset.clone();
+        st.window.read_starts(preset_store.as_ref());
         st.window.author = remembered.shared.author.clone();
         st.window.copyright = remembered.shared.copyright.clone();
         // The fields as the file has them, so a close of the sheet
@@ -1266,6 +1271,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         // over before the first file opens, so its
                         // develop runs there too.
                         if crate::adapter::lend_device(in_software, cpu_ops) {
+                            st.develop.held_in_full = held_in_full_said(&info);
                             WORKER.with(|w| {
                                 if let Some(w) = &*w.borrow() {
                                     w.set_gpu(device, queue);
@@ -2829,6 +2835,7 @@ fn merged(
                 sidecars_in_folder,
                 jpegs_apart,
                 lens_on_new,
+                default_preset,
                 author,
                 copyright,
                 models_folder,
@@ -2929,6 +2936,7 @@ fn merged(
         right_width: _,
         strip_photo: _,
         mask_rows: _,
+        strip_look,
         filter: _,
         sync_shift: _,
     } = kept;
@@ -2943,6 +2951,7 @@ fn merged(
     settings.actual_pixels = actual_pixels;
     settings.keep_zoom = keep_zoom;
     settings.grid_wheel = grid_wheel;
+    settings.strip_look = strip_look;
     settings.info_expanded = info_expanded;
     settings.folder_tree_subfolders = folder_tree_subfolders;
     settings.profiles_all_cameras = profiles_all_cameras;
@@ -2950,6 +2959,7 @@ fn merged(
     settings.shared.sidecars_in_folder = sidecars_in_folder;
     settings.shared.jpegs_apart = jpegs_apart;
     settings.shared.lens_on_new = lens_on_new;
+    settings.shared.default_preset = default_preset;
     settings.shared.author = author;
     settings.shared.copyright = copyright;
     settings.shared.models_folder = models_folder;
@@ -3244,6 +3254,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
             jpegs_apart: false,
             // As the Settings sheet's switch is flipped.
             lens_on_new: true,
+            // As its row is chosen.
+            default_preset: String::new(),
             last_file: String::new(),
             // Kept as the sheet's fields take them: the caller keeps
             // the file's.
@@ -3327,6 +3339,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         right_width: crate::panel::sizes::right(app),
         strip_photo: crate::panel::sizes::strip(app),
         mask_rows: crate::panel::sizes::mask_rows(app),
+        // Written as a choice is made. The caller keeps the file's.
+        strip_look: Default::default(),
         // Kept apart, both: culling's switch as it is flipped, and the
         // lens and model offers' answers as they are given. The caller
         // fills them in from disk.
@@ -3799,8 +3813,68 @@ fn variant_build_said() -> crate::render::VariantBuild {
     build
 }
 
+/// The variable that says whether a held Detail slider is drawn from a
+/// reduced picture at fit, whatever the adapter: a diagnostic, for a
+/// driver that computes it wrongly.
+const HELD_REDUCE: &str = "GREYCARD_HELD_REDUCE";
+
+/// Whether a held Detail slider is developed in full, from
+/// [`HELD_REDUCE`]'s value and whether the adapter is known to be
+/// `faulty` at the reduced size, and whether the value chose it: 0 is in
+/// full, 1 is reduced, and unset or anything else is the adapter's.
+fn held_in_full(value: Option<&str>, faulty: bool) -> (bool, bool) {
+    match value.map(str::trim) {
+        Some("0") => (true, true),
+        Some("1") => (false, true),
+        _ => (faulty, false),
+    }
+}
+
+/// [`held_in_full`] on the engine's adapter, the variable read here once
+/// and said in the log where either changes anything.
+fn held_in_full_said(info: &greycard_gpu::wgpu::AdapterInfo) -> bool {
+    let value = std::env::var_os(HELD_REDUCE).map(|v| v.to_string_lossy().into_owned());
+    let faulty = greycard_gpu::held_reduce_faulty(info);
+    let (full, chosen) = held_in_full(value.as_deref(), faulty);
+    let how = if full {
+        "developed in full"
+    } else {
+        "drawn reduced at fit"
+    };
+    if chosen {
+        tracing::info!("held Detail sliders {how} ({HELD_REDUCE})");
+    } else {
+        if let Some(value) = value {
+            tracing::warn!("{HELD_REDUCE}={value:?} is not 0 or 1; left to the adapter");
+        }
+        if full {
+            tracing::info!(
+                "held Detail sliders {how}: {} (vendor {:#x}) may compute the reduced picture \
+                 wrongly (issue 739; {HELD_REDUCE}=1 draws it all the same)",
+                info.name,
+                info.vendor
+            );
+        }
+    }
+    full
+}
+
 #[cfg(test)]
 mod tests {
+    /// `GREYCARD_HELD_REDUCE` has the last word both ways; unset, or a
+    /// value it does not know, leaves it to the adapter.
+    #[test]
+    fn held_reduce_overrides_the_adapter_both_ways() {
+        use super::held_in_full as read;
+        for faulty in [false, true] {
+            assert_eq!(read(Some("0"), faulty), (true, true));
+            assert_eq!(read(Some(" 1 "), faulty), (false, true));
+            for unknown in [None, Some(""), Some("off")] {
+                assert_eq!(read(unknown, faulty), (faulty, false), "{unknown:?}");
+            }
+        }
+    }
+
     /// The quit returns only off Windows, its worker finished and no
     /// model opened; every other case ends at once (issue 844).
     #[test]

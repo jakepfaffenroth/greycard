@@ -877,6 +877,8 @@ fn film_tree(f: &crate::Film) -> Value {
             exposure,
             halation,
             grain,
+            halation_amount,
+            grain_amount,
             filter => en_of(lens_filter_enum),
         }
     )
@@ -1228,6 +1230,8 @@ pub(crate) fn edits() -> Vec<(&'static str, Edit)> {
         exposure: 0.25,
         halation: false,
         grain: false,
+        halation_amount: 0.5,
+        grain_amount: 1.5,
         filter: crate::LensFilter::Red,
     };
     e.lens.chosen = LensChoice::Database("A lens".into());
