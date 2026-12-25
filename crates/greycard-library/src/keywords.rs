@@ -288,7 +288,7 @@ pub fn rename_on_disk(
         log::warn!("{}: keyword not renamed: {why}", file_name(source));
         OnDisk::Failed
     };
-    let (mut sidecar, trouble) = read_sidecar_fresh(source, Fresh::default(), shape, Lift::Read);
+    let (mut sidecar, trouble) = read_sidecar_fresh(source, &Fresh::default(), shape, Lift::Read);
     if let Some(Trouble::Unreadable(e)) = trouble {
         return failed(&e);
     }

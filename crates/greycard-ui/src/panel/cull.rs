@@ -4,7 +4,7 @@ use std::rc::Rc;
 use std::sync::Arc;
 
 use crate::tr;
-use greycard_core::raw::ShotSummary;
+use greycard_core::raw::{ShotSummary, Taking, bias_text};
 use greycard_edit::geometry::Geometry;
 use greycard_edit::{Edit, Sidecar, meta};
 use greycard_edit_io::xmp;
@@ -975,15 +975,78 @@ pub(crate) fn control_over_frame(st: &mut State, app: &App) -> Option<Edit> {
     }
 }
 
-/// What the library index knows of how `file` was shot: the summary in
-/// the words the edit panel uses, and the camera's style by its bare
-/// name. Culling develops nothing, so the file is not
+/// How a frame was shot, as the index has it: Info's lines but the size
+/// and the time.
+#[derive(Default)]
+struct IndexedShot {
+    /// The camera and the exposure, in the words the edit panel uses.
+    summary: ShotSummary,
+    /// The camera's style by its bare name.
+    style: String,
+    /// What was set on top of the style.
+    settings: String,
+    /// How the camera was set to take it ([`taking_words`]).
+    taking: String,
+}
+
+/// How the camera was set to take a frame, for Info: "Aperture priority
+/// · Pattern metering · -0.7 EV · Daylight white balance". What the file
+/// does not say is left out, and so are a compensation of zero and a
+/// flash that did not fire.
+fn taking_words(taking: &Taking) -> String {
+    let program = match taking.program {
+        Some(1) => tr!("Manual exposure"),
+        Some(2) => tr!("Program"),
+        Some(3) => tr!("Aperture priority"),
+        Some(4) => tr!("Shutter priority"),
+        Some(5) => tr!("Creative program"),
+        Some(6) => tr!("Action program"),
+        Some(7) => tr!("Portrait mode"),
+        Some(8) => tr!("Landscape mode"),
+        _ => String::new(),
+    };
+    let metering = match taking.metering {
+        Some(1) => tr!("Average metering"),
+        Some(2) => tr!("Center-weighted metering"),
+        Some(3) => tr!("Spot metering"),
+        Some(4) => tr!("Multi-spot metering"),
+        Some(5) => tr!("Pattern metering"),
+        Some(6) => tr!("Partial metering"),
+        _ => String::new(),
+    };
+    // EXIF's `LightSource` says what a balance set by hand was set for.
+    let white = match (taking.white_balance, taking.light_source) {
+        (Some(0), _) => tr!("Auto white balance"),
+        (Some(1), Some(1 | 9)) => tr!("Daylight white balance"),
+        (Some(1), Some(2 | 12..=16)) => tr!("Fluorescent white balance"),
+        (Some(1), Some(3)) => tr!("Tungsten white balance"),
+        (Some(1), Some(4)) => tr!("Flash white balance"),
+        (Some(1), Some(10)) => tr!("Cloudy white balance"),
+        (Some(1), Some(11)) => tr!("Shade white balance"),
+        (Some(1), _) => tr!("Manual white balance"),
+        _ => String::new(),
+    };
+    let flash = match taking.flash_fired() {
+        Some(true) => tr!("Flash fired"),
+        _ => String::new(),
+    };
+    // After the metering it is a correction of.
+    let bias = taking.bias.and_then(bias_text).unwrap_or_default();
+    [program, metering, bias, white, flash]
+        .into_iter()
+        .filter(|w| !w.is_empty())
+        .collect::<Vec<_>>()
+        .join(" \u{b7} ")
+}
+
+/// What the library index knows of how `file` was shot. Culling develops
+/// nothing, so the file is not
 /// opened for it; the row is read by the id the window already holds,
 /// so the disk is not asked either. A frame the index has not reached,
 /// or one under a root that is offline, reads empty. None when the
 /// index could not be asked just now (busy, or no reader yet), which
 /// is not an answer.
-fn indexed_shot(st: &State, file: usize) -> Option<(ShotSummary, String)> {
+fn indexed_shot(st: &State, file: usize) -> Option<IndexedShot> {
     let path = st.files.get(file)?;
     if st.views.library.offline.iter().any(|r| path.starts_with(r)) {
         return Some(Default::default());
@@ -993,13 +1056,22 @@ fn indexed_shot(st: &State, file: usize) -> Option<(ShotSummary, String)> {
         return Some(Default::default());
     };
     match reader.by_id(id) {
-        Ok(Some(entry)) => Some((
-            entry
+        Ok(Some(entry)) => Some(IndexedShot {
+            summary: entry
                 .exif
                 .shot()
                 .summary(&entry.exif.make, &entry.exif.model),
-            entry.exif.style.style_name().unwrap_or_default().into(),
-        )),
+            style: entry.exif.style.style_name().unwrap_or_default().into(),
+            taking: taking_words(&entry.exif.taking),
+            // A setting is kept whole where the line wraps.
+            settings: entry
+                .exif
+                .style
+                .settings
+                .unwrap_or_default()
+                .replace(' ', "\u{a0}")
+                .replace(",\u{a0}", ", "),
+        }),
         Ok(None) => Some(Default::default()),
         Err(_) => None,
     }
@@ -1007,18 +1079,20 @@ fn indexed_shot(st: &State, file: usize) -> Option<(ShotSummary, String)> {
 
 /// [`indexed_shot`]'s summary alone.
 pub(crate) fn shot_text(st: &State, file: usize) -> Option<ShotSummary> {
-    indexed_shot(st, file).map(|(shot, _)| shot)
+    indexed_shot(st, file).map(|shot| shot.summary)
 }
 
-/// Info's line on the camera's style for the frame on screen, in
-/// Develop as in culling: the file's open does not read it, so it is
-/// the index's to say. The line already up stays when the index could
-/// not be asked.
+/// Info's lines on the camera's style, the settings on top of it, and
+/// how the camera was set for the frame on screen, in Develop as in culling: the file's open does
+/// not read them, so they are the index's to say. The lines already up
+/// stay when the index could not be asked.
 pub(crate) fn show_style(st: &State, app: &App) {
     if let Some(file) = st.current.and_then(|c| st.file_at(c))
-        && let Some((_, style)) = indexed_shot(st, file)
+        && let Some(shot) = indexed_shot(st, file)
     {
-        app.set_shot_style(style.into());
+        app.set_shot_style(shot.style.into());
+        app.set_shot_settings(shot.settings.into());
+        app.set_shot_taking(shot.taking.into());
     }
 }
 
@@ -1067,10 +1141,12 @@ pub(crate) fn cull_select(st: &mut State, app: &App, cell: usize) {
     crate::panel::viewport::settle_source_size(st);
     app.set_selected(row as i32);
     crate::panel::browser::show_file_name(st, app, Some(st.path_of(cell)));
-    let (shot, style) = indexed_shot(st, st.file_of(cell)).unwrap_or_default();
-    app.set_shot_camera(shot.camera.as_str().into());
-    app.set_shot_style(style.into());
-    app.set_shot_exposure(shot.exposure.as_str().into());
+    let shot = indexed_shot(st, st.file_of(cell)).unwrap_or_default();
+    app.set_shot_camera(shot.summary.camera.into());
+    app.set_shot_style(shot.style.into());
+    app.set_shot_settings(shot.settings.into());
+    app.set_shot_taking(shot.taking.into());
+    app.set_shot_exposure(shot.summary.exposure.into());
     app.set_shot_size("".into());
     crate::panel::time_shift::show_shot_time(st, app);
     show_history(st, app);
@@ -4892,6 +4968,7 @@ pub(crate) fn unreject(st: &mut State, i: usize) {
                     .map(|s| s.orientation)
             };
             xmp::adopt_said(&path, &mut sidecar, camera, shape, true);
+            sidecar.xmp_met();
             // A pick given in the XMP since stands.
             if sidecar.meta.flag == meta::Flag::Reject {
                 sidecar.meta.flag = meta::Flag::None;
@@ -4899,10 +4976,12 @@ pub(crate) fn unreject(st: &mut State, i: usize) {
                 return;
             }
             if st.window.xmp_sidecars {
-                match xmp::save_dated(&path, &sidecar.meta, None, || None, sidecar.xmp.as_ref()) {
-                    Ok(Some(mark)) => sidecar.xmp = Some(mark),
+                let base = sidecar.xmp_base();
+                let had = sidecar.xmp.as_ref();
+                match xmp::save_merged(&path, &sidecar.meta, None, || None, had, base.as_ref()) {
+                    Ok(Some((mark, took))) => sidecar.xmp_written(mark, took),
                     Ok(None) => {}
-                    Err(e) => tracing::warn!("{}: xmp not written: {e}", file_name(&path)),
+                    Err(e) => xmp::not_written(&path, &e),
                 }
             }
             // Checked (§233): read just above, so a save another writer

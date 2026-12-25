@@ -1716,8 +1716,9 @@ pub(crate) fn load(app: &App, saved: &BTreeMap<String, String>) {
 /// Only modifier chords (`Ctrl`/`Cmd`, `Alt`, `Meta`) plus bare `Tab` and
 /// function keys (`F1`–`F24`) are returned. Other bare single keys stay in
 /// the window key handler. Returns empty when `live` is false (e.g., while a
-/// text field or shortcut recorder has focus), when the action is unbound, or
-/// when another action has been rebound onto the same chord.
+/// text field or shortcut recorder has focus), when the action is unbound,
+/// when another action has been rebound onto the same chord, or when Windows'
+/// menu would refuse it on the active keyboard layout ([`layout`]).
 pub(crate) fn menu_keys(default: &str, live: bool) -> slint::Keys {
     menu_keys_on(default, live, cfg!(target_os = "macos"))
 }
@@ -1729,6 +1730,17 @@ pub(crate) fn menu_keys(default: &str, live: bool) -> slint::Keys {
 /// each repeat would run the item again. The window's key handler
 /// does it there, once.
 fn menu_keys_on(default: &str, live: bool, mac: bool) -> slint::Keys {
+    menu_keys_but(default, live, mac, layout::refuses)
+}
+
+/// [`menu_keys_on`], with `refuses` saying which shortcuts the menu does
+/// not take.
+fn menu_keys_but(
+    default: &str,
+    live: bool,
+    mac: bool,
+    refuses: impl Fn(&slint::Keys) -> bool,
+) -> slint::Keys {
     if !live {
         return slint::Keys::default();
     }
@@ -1745,6 +1757,7 @@ fn menu_keys_on(default: &str, live: bool, mac: bool) -> slint::Keys {
     });
     now.filter(|c| !(mac && (NOT_MAC.contains(&c.as_str()) || is_menu_bare_key(c))))
         .and_then(|c| menu_chord_keys(&c))
+        .filter(|k| !refuses(k))
         .unwrap_or_default()
 }
 
@@ -1820,6 +1833,13 @@ fn changed(app: &App, state: &Rc<Shared>) {
     show_bindings(app);
     crate::sidebars::show(app);
     app.set_keys_rev(app.get_keys_rev() + 1);
+}
+
+/// The menu's shortcuts asked for again if the keyboard layout changed.
+pub(crate) fn follow_layout(app: &App) {
+    if layout::changed() {
+        app.set_keys_rev(app.get_keys_rev() + 1);
+    }
 }
 
 /// Current chord bound to the action with id `action_id`, or empty if unbound or unknown.
@@ -1987,6 +2007,7 @@ pub(crate) fn install(app: &App) {
     }
 }
 
+mod layout;
 pub(crate) mod menu_repeat;
 
 #[cfg(test)]

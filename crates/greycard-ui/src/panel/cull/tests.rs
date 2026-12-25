@@ -410,7 +410,7 @@ fn a_frame_left_for_another_folder_before_the_tick_is_not_written() {
         .collect();
     let held: Vec<crate::rows::Held> = files
         .iter()
-        .map(|f| crate::rows::from_disk(f, None, Default::default()))
+        .map(|f| crate::rows::from_disk(f, None, &Default::default()))
         .collect();
     kept.app.set_grid_open(true);
     crate::panel::browser::open_loaded(&kept.state, &kept.app, &kept.worker, files, held, true, 0);
@@ -664,7 +664,7 @@ fn a_restored_frame_developing_under_the_grid_keeps_its_open_note() {
     let held = |files: &[PathBuf]| -> Vec<crate::rows::Held> {
         files
             .iter()
-            .map(|f| crate::rows::from_disk(f, None, Default::default()))
+            .map(|f| crate::rows::from_disk(f, None, &Default::default()))
             .collect()
     };
     let launch = |notes: &std::path::Path, cull: bool| {
@@ -1470,7 +1470,7 @@ fn a_never_edited_tile_is_made_at_the_one_frame_view_s_edit() {
             st.sidecars[i] = crate::rows::from_disk_knowing(
                 &files[i],
                 st.window.sidecars(),
-                st.window.fresh(),
+                &st.window.fresh(),
                 crate::rows::Ask::NOTHING,
             )
             .sidecar;
@@ -1686,7 +1686,7 @@ fn a_new_list_forgets_the_full_asks_of_the_last() {
         .collect();
     let held = files
         .iter()
-        .map(|f| crate::rows::from_disk(f, None, Default::default()))
+        .map(|f| crate::rows::from_disk(f, None, &Default::default()))
         .collect();
     crate::panel::browser::open_loaded(&state, &app, &worker, files, held, true, 0);
     let mut st = state.borrow_mut();
@@ -6001,8 +6001,57 @@ fn the_shot_lines_follow_the_focus_in_culling() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// How the camera was set, in words: only what the file says, a
+/// compensation only where one was set, a white balance by its light
+/// where one was named, and a flash only fired.
+#[test]
+fn how_the_camera_was_set_is_said_in_words() {
+    use greycard_core::raw::Taking;
+    let xt5 = Taking {
+        bias: Some(-4.0 / 3.0),
+        program: Some(3),
+        metering: Some(5),
+        flash: Some(0),
+        white_balance: Some(1),
+        light_source: Some(1),
+    };
+    assert_eq!(
+        taking_words(&xt5),
+        "Aperture priority \u{b7} Pattern metering \u{b7} -1.3 EV \u{b7} Daylight white balance"
+    );
+    let flash = Taking {
+        bias: Some(0.0),
+        program: Some(1),
+        flash: Some(9),
+        white_balance: Some(1),
+        light_source: Some(0),
+        ..Default::default()
+    };
+    assert_eq!(
+        taking_words(&flash),
+        "Manual exposure \u{b7} Manual white balance \u{b7} Flash fired"
+    );
+    let auto = Taking {
+        program: Some(77),
+        white_balance: Some(0),
+        light_source: Some(1),
+        ..Default::default()
+    };
+    assert_eq!(taking_words(&auto), "Auto white balance");
+    let scene = Taking {
+        program: Some(8),
+        metering: Some(2),
+        ..Default::default()
+    };
+    assert_eq!(
+        taking_words(&scene),
+        "Landscape mode \u{b7} Center-weighted metering"
+    );
+    assert_eq!(taking_words(&Taking::default()), "");
+}
+
 /// The camera's style under the camera is the index's, without the
-/// maker: in Develop, and following the focus in culling. A frame the
+/// maker, and the settings on top of it: in Develop, and following the focus in culling. A frame the
 /// index has no style for shows none, not the last one's, and a style
 /// the pass reads later fills in.
 #[test]
@@ -6018,16 +6067,22 @@ fn the_camera_style_follows_the_frame() {
     let mut writer = greycard_library::Library::open(&db).unwrap();
     writer.index_folder(&dir, &mut |_| {}).unwrap();
     drop(writer);
-    let style = |name: &str, maker: &str, style: &str| {
+    let style = |name: &str, maker: &str, style: &str, settings: &str| {
         rusqlite::Connection::open(&db)
             .unwrap()
             .execute(
-                "UPDATE files SET maker = ?2, style = ?3 WHERE name = ?1",
-                [name, maker, style],
+                "UPDATE files SET maker = ?2, style = ?3, style_settings = NULLIF(?4, ''),
+                     program = 3, metering = 3 WHERE name = ?1",
+                [name, maker, style, settings],
             )
             .unwrap();
     };
-    style("a.tif", "Fujifilm", "Fujifilm Classic Chrome");
+    style(
+        "a.tif",
+        "Fujifilm",
+        "Fujifilm Classic Chrome",
+        "DR400, Color +2",
+    );
     let app = window(files.len());
     let (state, _worker) = state_for(&app, files);
     state.borrow_mut().views.index_reader =
@@ -6037,12 +6092,24 @@ fn the_camera_style_follows_the_frame() {
     assert!(state.borrow().culling.cull.is_none());
     show_style(&state.borrow(), &app);
     assert_eq!(app.get_shot_style(), "Classic Chrome", "in Develop");
+    assert_eq!(app.get_shot_settings(), "DR400, Color\u{a0}+2");
+    assert_eq!(
+        app.get_shot_taking(),
+        "Aperture priority \u{b7} Spot metering"
+    );
 
     enter_cull(&mut state.borrow_mut(), &app, 1);
     assert_eq!(app.get_shot_style(), "Classic Chrome", "in culling");
+    assert_eq!(app.get_shot_settings(), "DR400, Color\u{a0}+2");
+    assert_eq!(
+        app.get_shot_taking(),
+        "Aperture priority \u{b7} Spot metering"
+    );
     cull_select(&mut state.borrow_mut(), &app, 1);
     assert_eq!(app.get_shot_style(), "", "none read for this one");
-    style("b.tif", "Sony", "Sony Standard");
+    assert_eq!(app.get_shot_settings(), "");
+    assert_eq!(app.get_shot_taking(), "");
+    style("b.tif", "Sony", "Sony Standard", "");
     show_style(&state.borrow(), &app);
     assert_eq!(app.get_shot_style(), "Standard");
     state.borrow_mut().views.index_reader = None;
@@ -9361,7 +9428,7 @@ fn an_unreject_from_a_row_keeps_what_another_program_wrote_in_the_xmp() {
     let mut st = state.borrow_mut();
     st.window.write_sidecars = true;
     st.window.xmp_sidecars = true;
-    let held = crate::rows::from_row(&raw, &row, true, Default::default());
+    let held = crate::rows::from_row(&raw, &row, true, &Default::default());
     st.sidecars[0] = held.sidecar;
     st.from_row[0] = held.from_row;
     assert!(!crate::sidecars::file_writable(&st, 0), "standing in");
@@ -9379,6 +9446,55 @@ fn an_unreject_from_a_row_keeps_what_another_program_wrote_in_the_xmp() {
     assert!(!xmp::adopt(&raw, &mut back, || None).moved());
     assert_eq!(back.xmp, mark);
     drop(st);
+    crate::testing::remove_scratch(state, &dir);
+}
+
+/// The same for a frame whose sidecar the window holds, its XMP written
+/// by another program since the window read it: the flag comes off, and
+/// what that program gave stays and is the window's. Culling's undo of a
+/// mark made before does not put the old rating back.
+#[test]
+fn an_unreject_keeps_what_another_program_wrote_in_the_xmp_since() {
+    let dir = crate::testing::scratch_dir("unreject-held-xmp");
+    let raw = dir.join("a.tif");
+    greycard_library::fixture::write_frame(&raw, &greycard_library::fixture::R5, 1);
+    let app = window(1);
+    let (state, _worker) = state_for(&app, vec![raw.clone()]);
+    {
+        let mut st = state.borrow_mut();
+        st.window.write_sidecars = true;
+        st.window.xmp_sidecars = true;
+    }
+    app.invoke_select(0);
+    app.invoke_meta_key("1".into());
+    app.invoke_meta_key("x".into());
+    let mut st = state.borrow_mut();
+    assert_eq!(st.sidecars[0].meta.rating, 1);
+    assert_eq!(st.sidecars[0].meta.flag, meta::Flag::Reject);
+    let packet = xmp::path_of(&raw).expect("the XMP");
+    let mut theirs = st.sidecars[0].meta.clone();
+    theirs.rating = 4;
+    theirs.set_keywords(vec!["harbor".into()]);
+    xmp::save(&raw, &theirs, None).unwrap();
+
+    assert!(crate::sidecars::file_writable(&st, 0), "held");
+    unreject(&mut st, 0);
+    let mut want = theirs;
+    want.flag = meta::Flag::None;
+    let said = |p: &Path| {
+        xmp::read(&std::fs::read_to_string(p).unwrap())
+            .unwrap()
+            .meta
+    };
+    assert_eq!(said(&packet), want);
+    assert_eq!(st.sidecars[0].meta, want);
+    let back = Sidecar::load_as_file(&raw).unwrap().expect("the .gcd");
+    assert_eq!(back.meta, want);
+    drop(st);
+    app.invoke_undo();
+    app.invoke_undo();
+    assert_eq!(state.borrow().sidecars[0].meta, want);
+    assert_eq!(said(&packet), want);
     crate::testing::remove_scratch(state, &dir);
 }
 
@@ -9420,7 +9536,7 @@ fn an_unreject_from_a_row_takes_off_a_reject_only_the_xmp_says() {
     let mut st = state.borrow_mut();
     st.window.write_sidecars = true;
     st.window.xmp_sidecars = true;
-    let held = crate::rows::from_row(&raw, &row, true, Default::default());
+    let held = crate::rows::from_row(&raw, &row, true, &Default::default());
     st.sidecars[0] = held.sidecar;
     st.from_row[0] = held.from_row;
     assert!(!crate::sidecars::file_writable(&st, 0), "standing in");

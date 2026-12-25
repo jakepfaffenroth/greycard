@@ -160,12 +160,12 @@ step out of the mask back to **Global**.
 
 ### Fill frame
 
-**Fill frame** covers the picture from edge to edge, in one click.
-Take from it what the adjustment should leave alone: paint with a
-**Brush** on **Subtract**, or add a **Radial** or a **Subject** with
-**Subtract**. It has no settings and nothing to drag. With
-**Subtract** it takes away everything the mask had before it, and with
-**Intersect** it changes nothing.
+**Fill frame** covers the picture from edge to edge, in one click. Use
+it for an adjustment over the whole picture that stays in a mask: in a
+preset, for example, so the main sliders are left where they were. It
+has no settings and nothing to drag. With **Subtract** it takes away
+everything the mask had before it, and with **Intersect** it changes
+nothing.
 
 ### Linear
 

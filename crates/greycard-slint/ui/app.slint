@@ -16,6 +16,8 @@ import { Tips, EdgeStrip, PanelButton, Banner, Meter, Segmented, Typing, SliderK
 // The typed numbers are read on the Rust side (`entry.rs`).
 export { Typing, TypedNumber, SliderKeys, SliderHold, ButtonKeys, Names, Lists, MaskModels } from "controls.slint";
 import { CacheLine, GridHead, GridPlace, StripPlace, StripSpan, LightroomRoot, ReportLine, Pt, ScopeMark, RgbReadout, WheelPoint, WheelGuide, Thumb, ThumbCell, MaskBox, MaskPick, PersonBox, CompareTile, FacetChip, RootChip, CollectionChip, CollectionLine, CollectionChoice, CollectionHeld, SortMenu, RecentFolder, FolderRow, FolderTile, HistoryRow, SectionResets, LookRow, ProfileRow, MatchGroup, CarryRow, PresetRow, KeyRow, BindRow, ModelLine, KeywordChip, Fact, Renamed, PathLine, PartLine, FrameTexts, FrameMarks, QueueRow, Panes, TabPanes, WorkspaceLayout, SidebarEntry, JobRow, GeotagRow, TabRow, TabSectionRow } from "structs.slint";
+export { StripLook, StripRatings, StripTiling } from "stores/strip-look.slint";
+import { StripLook, StripRatings, StripTiling } from "stores/strip-look.slint";
 import { ViewSection } from "panel/view-section.slint";
 import { KeywordLibrarySection } from "panel/keyword-library.slint";
 import { LibraryBar } from "panel/library-bar.slint";
@@ -486,18 +488,18 @@ export component App inherits Window {
     /// needs.
     callback strip-sized();
     changed strip-photo => { root.strip-sized(); }
-    in property <length> strip-ring: 2px;
-    in property <length> strip-pad: 12px;
-    /// The room over the cells, under the strip's bar: less than the
-    /// pad at the row's ends, a cell's own top line standing between
-    /// the bar and its picture.
-    property <length> strip-top-pad: 6px;
-    property <length> strip-foot: max(root.strip-pad, ScrollBars.band - 2px);
-    /// A cell's height: the picture in its ring and the lines above and
-    /// below it (16 px each, 2 px clear of it): the name above, the
-    /// stars, flag and stack below.
+    /// Top padding above tile cells, leaving room for an open stack's band.
+    /// Edge-to-edge draws stack lines over the images and starts flush under the bar.
+    property <length> strip-top-pad: StripLook.fitted ? 0px : 4px;
+    property <length> strip-foot: max(Theme.space-3, ScrollBars.band - 2px);
+    /// Total height of a filmstrip cell: image height plus ring and text rows.
     property <length> strip-cell-h: root.strip-photo + root.strip-cell-rest;
-    property <length> strip-cell-rest: 2 * root.strip-ring + 36px;
+    property <length> strip-cell-rest: StripLook.rest;
+    /// Vertical offset from the top of the filmstrip to the top of each image.
+    out property <length> strip-photo-top: root.strip-top-pad + StripLook.photo-top;
+    // Relayout and preserve scroll when any geometry-affecting look option changes.
+    property <int> strip-look: StripLook.layout;
+    changed strip-look => { root.strip-sized(); }
     /// The strip's cells, each its picture's shape: where a row's cell
     /// is along the row, how long the row is, the rows a scroll shows,
     /// and the scroll that shows a row, asked of the arithmetic in
@@ -1355,6 +1357,10 @@ export component App inherits Window {
     /// read-only line: the one every frame chosen shows, empty for
     /// none, Mixed where two differ (`panel::position`).
     in property <string> frame-position: "";
+    /// The artist and the copyright the selection's own files hold, for
+    /// the section's read-only lines, as the position is.
+    in property <string> frame-author: "";
+    in property <string> frame-copyright: "";
     in property <[KeywordChip]> frame-keywords: [];
     /// The text fields' texts and which were typed in since Rust last
     /// put them out (`panel/words.rs` owns both, and which frames the
@@ -2248,8 +2254,8 @@ export component App inherits Window {
     // The film is a slide, scanned: no paper, its menu stands down.
     in property <bool> film-scanned: false;
     in-out property <float> film-exposure: 0;
-    in-out property <bool> film-halation: true;
-    in-out property <bool> film-grain: true;
+    in-out property <float> film-halation: 1;
+    in-out property <float> film-grain: 1;
     in-out property <string> film-filter: "none";
     in-out property <bool> output-sharpen-enabled: true;
     in-out property <bool> retouch-enabled: true;
@@ -3457,6 +3463,12 @@ export component App inherits Window {
     // The camera's own picture style, "Classic Chrome": from the
     // library's index, empty when it holds none for the frame.
     in property <string> shot-style;
+    // What the camera had set on top of the style, "DR400, Color +2":
+    // from the index too, empty for none.
+    in property <string> shot-settings;
+    // The exposure mode, the metering, the white balance, and a flash
+    // that fired: from the index too, empty for none.
+    in property <string> shot-taking;
     // "6000 \u{d7} 4000 \u{b7} 24 MP": the developed picture's size,
     // from the develop rather than the file, so a picture that is
     // not a raw reads the same way.
@@ -4040,6 +4052,11 @@ export component App inherits Window {
     // starts with the lens section on.
     in-out property <bool> lens-on-new: true;
     callback lens-on-new-changed();
+    // The Settings sheet's default preset: the presets by name, none's
+    // first, and the one unedited raws start from, chosen by its place.
+    in property <[string]> default-preset-names;
+    in-out property <int> default-preset-index;
+    callback default-preset-chosen(int);
     // The Settings sheet's scale row (`window_fit::scale`): the
     // interface's scale as typed and as taken, the one this window
     // started at, and whether SLINT_SCALE_FACTOR, set by hand,
@@ -4366,8 +4383,10 @@ export component App inherits Window {
             root.archive-rejects-asked(at);
         }
     }
-    function frame-menu-at(row: int, x: length, y: length, on-view: bool) {
+    property <bool> frame-menu-from-strip: false;
+    function frame-menu-at(row: int, x: length, y: length, on-view: bool, from-strip: bool) {
         if (root.sheet-open()) { return; }
+        root.frame-menu-from-strip = from-strip;
         root.menu-readout-x = x - view.absolute-position.x;
         root.menu-readout-y = y - view.absolute-position.y;
         root.menu-add-readout = on-view
@@ -4457,6 +4476,8 @@ export component App inherits Window {
     changed height => { root.ceilings(); }
     changed strip-photo-default => { root.ceilings(); }
     changed strip-foot => { root.ceilings(); }
+    changed strip-cell-rest => { root.ceilings(); }
+    changed strip-top-pad => { root.ceilings(); }
     property <length> left-w: root.left-hidden ? 0px : clamp(root.left-size, 200px, root.left-most);
     property <length> right-w: root.right-hidden ? 0px : clamp(root.right-size, 280px, root.right-most);
     // The panel's label column follows its width; Slint runs the
@@ -4888,6 +4909,15 @@ export component App inherits Window {
     property <bool> check-left-panel: true;
     property <bool> check-right-panel: true;
     property <bool> check-filmstrip: true;
+    property <bool> check-strip-even: false;
+    property <bool> check-strip-shaped: true;
+    property <bool> check-strip-fitted: false;
+    property <bool> check-strip-names: true;
+    property <bool> check-strip-below: true;
+    property <bool> check-strip-photo: false;
+    property <bool> check-strip-hidden: false;
+    property <bool> check-strip-marks: true;
+    property <bool> check-strip-dividers: true;
     property <bool> check-top-bar: true;
     property <bool> picture-only: root.picture-only-active();
     property <bool> check-picture-only: false;
@@ -4920,6 +4950,30 @@ export component App inherits Window {
         root.check-proofing = root.proofing;
         root.check-clipping = root.menu-warning;
         root.check-show-mask = root.show-mask;
+        root.sync-strip-checks();
+    }
+    // Keep View > Filmstrip checkmarks synchronized with `StripLook`.
+    function sync-strip-checks() {
+        root.check-strip-even = StripLook.tiling == StripTiling.even;
+        root.check-strip-shaped = StripLook.tiling == StripTiling.shaped;
+        root.check-strip-fitted = StripLook.fitted;
+        root.check-strip-names = StripLook.names-on;
+        root.check-strip-below = StripLook.ratings-at == StripRatings.below;
+        root.check-strip-photo = StripLook.ratings-at == StripRatings.photo;
+        root.check-strip-hidden = StripLook.ratings-at == StripRatings.hidden;
+        root.check-strip-marks = StripLook.marks;
+        root.check-strip-dividers = StripLook.dividers;
+    }
+    // Watch every persisted look field so changes from context menus, Settings,
+    // or startup restore update the menu bar checkmarks.
+    property <int> strip-look-seen: StripLook.state-key;
+    changed strip-look-seen => { root.sync-strip-checks(); }
+    // Persist a View > Filmstrip pick, resync checkmarks, and restore keyboard
+    // focus after the submenu closes (`menu-done`).
+    function strip-look-picked() {
+        StripLook.chosen();
+        root.sync-strip-checks();
+        root.menu-done();
     }
     changed cull-move-on => { root.check-cull-move-on = root.cull-move-on; }
     changed bw-enabled => { root.check-bw = root.bw-enabled; }
@@ -5658,13 +5712,93 @@ export component App inherits Window {
                 shortcut: root.menu-key("F5", root.keys-rev, root.menu-live && !root.lightbox);
                 activated => { root.menu-chord("F5", false); root.check-top-bar = !root.top-hidden; }
             }
-            MenuItem {
+            Menu {
+                // Menu bar: View, the filmstrip shown and how it lays out its frames
                 title: @tr("Filmstrip");
-                enabled: root.bar-free && !(root.grid-open && root.lightbox);
-                checkable: true;
-                checked <=> root.check-filmstrip;
-                shortcut: root.menu-key("F6", root.keys-rev, root.menu-live && !(root.grid-open && root.lightbox));
-                activated => { root.menu-chord("F6", false); root.check-filmstrip = !root.strip-hidden; }
+                enabled: root.bar-free;
+                MenuItem {
+                    title: @tr("Show filmstrip");
+                    enabled: root.bar-free && !(root.grid-open && root.lightbox);
+                    checkable: true;
+                    checked <=> root.check-filmstrip;
+                    shortcut: root.menu-key("F6", root.keys-rev, root.menu-live && !(root.grid-open && root.lightbox));
+                    activated => {
+                        root.menu-chord("F6", false);
+                        root.check-filmstrip = !root.strip-hidden;
+                        root.menu-done();
+                    }
+                }
+                MenuSeparator { }
+                MenuItem {
+                    // The filmstrip's menu: every frame in a tile of one width
+                    title: @tr("Fixed-width tiles");
+                    checkable: true;
+                    checked <=> root.check-strip-even;
+                    activated => { StripLook.tiling = StripTiling.even; root.strip-look-picked(); }
+                }
+                MenuItem {
+                    // The filmstrip's menu: each frame in a tile as wide as it is
+                    title: @tr("Flexible-width tiles");
+                    checkable: true;
+                    checked <=> root.check-strip-shaped;
+                    activated => { StripLook.tiling = StripTiling.shaped; root.strip-look-picked(); }
+                }
+                MenuItem {
+                    // The filmstrip's menu: frames side by side at their own shape
+                    title: @tr("Edge-to-edge");
+                    checkable: true;
+                    checked <=> root.check-strip-fitted;
+                    activated => { StripLook.tiling = StripTiling.fitted; root.strip-look-picked(); }
+                }
+                MenuSeparator { }
+                MenuItem {
+                    // The filmstrip's menu: the line over a tile's frame
+                    title: @tr("File names");
+                    enabled: !StripLook.fitted;
+                    checkable: true;
+                    checked <=> root.check-strip-names;
+                    activated => { StripLook.names = !StripLook.names; root.strip-look-picked(); }
+                }
+                Menu {
+                    // The filmstrip's menu: where each frame shows its rating and flag
+                    title: @tr("Ratings and flags");
+                    MenuItem {
+                        // The filmstrip's menu, Ratings and flags: in the line under a tile's frame
+                        title: @tr("Below the frame");
+                        enabled: !StripLook.fitted;
+                        checkable: true;
+                        checked <=> root.check-strip-below;
+                        activated => { StripLook.ratings = StripRatings.below; root.strip-look-picked(); }
+                    }
+                    MenuItem {
+                        // The filmstrip's menu, Ratings and flags: as a badge on the frame's corner
+                        title: @tr("On the frame");
+                        checkable: true;
+                        checked <=> root.check-strip-photo;
+                        activated => { StripLook.ratings = StripRatings.photo; root.strip-look-picked(); }
+                    }
+                    MenuItem {
+                        // The filmstrip's menu, Ratings and flags: not shown
+                        title: @tr("Hidden");
+                        checkable: true;
+                        checked <=> root.check-strip-hidden;
+                        activated => { StripLook.ratings = StripRatings.hidden; root.strip-look-picked(); }
+                    }
+                }
+                MenuItem {
+                    // The filmstrip's menu: the badges on a frame's corner
+                    title: @tr("Edit badges");
+                    checkable: true;
+                    checked <=> root.check-strip-marks;
+                    activated => { StripLook.marks = !StripLook.marks; root.strip-look-picked(); }
+                }
+                MenuItem {
+                    // The filmstrip's menu: the 1 px divider line between thumbnails
+                    title: @tr("Divider lines");
+                    checkable: true;
+                    checked <=> root.check-strip-dividers;
+                    activated => { StripLook.dividers = !StripLook.dividers; root.strip-look-picked(); }
+                }
             }
             MenuItem {
                 title: @tr("Left panel");
@@ -6762,7 +6896,7 @@ export component App inherits Window {
                     // halves being one size at one zoom and pan.
                     ctrl-click-menu: root.ctrl-click-menu;
                     menu-shown => { return root.menu-shown(); }
-                    frame-menu(x, y) => { root.frame-menu-at(-1, x, y, false); }
+                    frame-menu(x, y) => { root.frame-menu-at(-1, x, y, false, false); }
                     middle(e, x, y) => { view.middle-event(e, x, y, false); }
                 }
             }
@@ -6930,7 +7064,7 @@ export component App inherits Window {
                     focus-keys => { if (!root.menu-shown()) { keys.focus(); } }
                     plate-hidden: root.all-hidden();
                     ctrl-click-menu: root.ctrl-click-menu;
-                    frame-menu(x, y) => { root.frame-menu-at(-1, x, y, true); }
+                    frame-menu(x, y) => { root.frame-menu-at(-1, x, y, true, false); }
                     menu-shown => { return root.menu-shown(); }
             }
             }
@@ -7170,6 +7304,8 @@ export component App inherits Window {
                             file-companion: root.file-companion;
                             shot-camera: root.shot-camera;
                             shot-style: root.shot-style;
+                            shot-settings: root.shot-settings;
+                            shot-taking: root.shot-taking;
                             shot-exposure: root.shot-exposure;
                             shot-size: root.shot-size;
                             shot-time: root.shot-time;
@@ -7225,6 +7361,8 @@ export component App inherits Window {
                                     frame-texts: root.frame-texts;
                                     frame-texts-mixed: root.frame-texts-mixed;
                                     frame-position: root.frame-position;
+                                    frame-author: root.frame-author;
+                                    frame-copyright: root.frame-copyright;
                                     texts-typed <=> root.texts-typed;
                                     texts-dirty <=> root.texts-dirty;
                                     set-count: root.set-count;
@@ -8157,7 +8295,7 @@ export component App inherits Window {
                                     // Its fold is a mask's Grain's too.
                                     opened-alone => { root.alone-with-masks(); }
                                     // The film's own grain stands in for it.
-                                    superseded: root.film-acting && root.film-grain;
+                                    superseded: root.film-acting && round(root.film-grain * 100) > 0;
                                     grain-enabled <=> root.grain-enabled;
                                     collapsed-grain <=> root.collapsed-grain;
                                     grain-amount <=> root.grain-amount;
@@ -8198,7 +8336,7 @@ export component App inherits Window {
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
                                     reorder-ended(commit) => { return develop-stack.end(commit); }
                                     // The film's own halation stands in for it.
-                                    superseded: root.film-acting && root.film-halation;
+                                    superseded: root.film-acting && round(root.film-halation * 100) > 0;
                                     one-of-panel: !root.grid-open;
                                     has-reset: true;
                                     reset-live: root.section-resets.halation;
@@ -8440,6 +8578,8 @@ export component App inherits Window {
                                 file-companion: root.file-companion;
                                 shot-camera: root.shot-camera;
                                 shot-style: root.shot-style;
+                                shot-settings: root.shot-settings;
+                                shot-taking: root.shot-taking;
                                 shot-exposure: root.shot-exposure;
                                 shot-size: root.shot-size;
                                 shot-time: root.shot-time;
@@ -8452,6 +8592,8 @@ export component App inherits Window {
                                 frame-texts: root.frame-texts;
                                 frame-texts-mixed: root.frame-texts-mixed;
                                 frame-position: root.frame-position;
+                                frame-author: root.frame-author;
+                                frame-copyright: root.frame-copyright;
                                 texts-typed <=> root.texts-typed;
                                 texts-dirty <=> root.texts-dirty;
                                 set-count: root.set-count;
@@ -8505,7 +8647,8 @@ export component App inherits Window {
             recent-chosen(p) => { root.recent-chosen(p); }
             recent-cleared => { root.recent-cleared(); }
             menu-done => { root.menu-done(); }
-            collapse-strip => { root.strip-hidden = true; root.panes-by-hand(false, false, true); keys.focus(); }
+            ctrl-click-menu: root.ctrl-click-menu;
+            collapse-strip => { root.strip-hidden = true; root.panes-by-hand(false, false, true); keys.focus(); root.menu-done(); }
         }
         // Filmstrip.
         strip := Filmstrip {
@@ -8529,7 +8672,7 @@ export component App inherits Window {
             frame-menu(r, x, y) => {
                 root.strip-clicked = r != root.selected ? r : -1;
                 root.strip-clicked-menu = true;
-                root.frame-menu-at(r, x, y, false);
+                root.frame-menu-at(r, x, y, false, true);
             }
             drag-count(r) => { return root.frame-drag-count(r); }
             frame-dropped-on-folder(src, dst) => { root.frame-dropped-on-folder(src, dst); }
@@ -8545,7 +8688,6 @@ export component App inherits Window {
             meta-stars: root.meta-stars;
             shape: root.grid-shape;
             strip-photo: root.strip-photo;
-            strip-ring: root.strip-ring;
             strip-pad: root.strip-top-pad;
             cell-h: root.strip-cell-h;
             strip-place(r, s) => { return root.strip-place(r, s); }
@@ -8559,6 +8701,8 @@ export component App inherits Window {
             bar-drag(a, b, c, d) => { return root.bar-drag(a, b, c, d); }
             bar-awake <=> root.strip-bar-awake;
             focus-keys => { keys.focus(); }
+            menu-done => { root.menu-done(); }
+            collapse-strip => { root.strip-hidden = true; root.panes-by-hand(false, false, true); root.menu-done(); }
         }
         Rectangle { height: root.edge-b; }
     }
@@ -8649,7 +8793,7 @@ export component App inherits Window {
         frame-middle-clicked(r) => {
             if (!root.sheet-open()) { root.frame-sync-asked(r); }
         }
-        frame-menu(r, x, y) => { root.frame-menu-at(r, x, y, false); }
+        frame-menu(r, x, y) => { root.frame-menu-at(r, x, y, false, false); }
         stack-clicked(r) => { root.stack-badge(r); }
         cell-meta(r, k, v) => { root.cell-meta(r, k, v); }
         picture-tip(r) => { return root.picture-tip(r); }
@@ -8821,6 +8965,8 @@ export component App inherits Window {
                     file-companion: root.file-companion;
                     shot-camera: root.shot-camera;
                     shot-style: root.shot-style;
+                    shot-settings: root.shot-settings;
+                    shot-taking: root.shot-taking;
                     shot-exposure: root.shot-exposure;
                     shot-size: root.shot-size;
                     shot-time: root.shot-time;
@@ -8833,6 +8979,8 @@ export component App inherits Window {
                     frame-texts: root.frame-texts;
                     frame-texts-mixed: root.frame-texts-mixed;
                     frame-position: root.frame-position;
+                    frame-author: root.frame-author;
+                    frame-copyright: root.frame-copyright;
                     texts-typed <=> root.texts-typed;
                     texts-dirty <=> root.texts-dirty;
                     set-count: root.set-count;
@@ -10381,6 +10529,9 @@ export component App inherits Window {
         crop-start-changed => { root.crop-start-changed(); }
         lens-on-new <=> root.lens-on-new;
         lens-on-new-changed => { root.lens-on-new-changed(); }
+        default-preset-names: root.default-preset-names;
+        default-preset-index <=> root.default-preset-index;
+        default-preset-chosen(i) => { root.default-preset-chosen(i); }
         fill-choice <=> root.fill-choice;
         fill-why-not: root.fill-why-not;
         fill-chosen(c) => { root.fill-chosen(c); }
@@ -10586,6 +10737,9 @@ export component App inherits Window {
             root.readout-add(root.menu-readout-x, root.menu-readout-y);
             root.menu-done();
         }
+        from-strip: root.frame-menu-from-strip;
+        strip-look-changed => { root.menu-done(); }
+        collapse-strip => { root.strip-hidden = true; root.panes-by-hand(false, false, true); root.menu-done(); }
         count: root.menu-count;
         paste-from: root.clip-from;
         paste-count: root.menu-paste-count;
