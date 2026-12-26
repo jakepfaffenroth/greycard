@@ -93,6 +93,31 @@ import { CollectionPickerSheet } from "panel/collection-picker-sheet.slint";
 import { ChoiceSheet } from "panel/choice-sheet.slint";
 import { KeysSheet } from "panel/keys-sheet.slint";
 
+// One place a tab's sections are drawn: pinned at a side's top or
+// scrolling under it (docs/notes/custom-workspaces.md). `main` is the
+// panel as it has always been, which follows the tab shown; any other
+// draws `sections`, as a custom tab draws its own.
+export struct StackArea {
+    name: string,
+    pinned: bool,
+    main: bool,
+    sections: [string],
+}
+// The areas of one side of the window, top to bottom.
+export struct StackSide {
+    left: bool,
+    areas: [StackArea],
+}
+
+// Links two properties while it exists: an area's scroll to the
+// window's `panel-scroll`, for the main area alone, which a two-way
+// binding written on the repeated pane itself could not choose.
+component ScrollLink {
+    in-out property <length> mine;
+    in-out property <length> theirs <=> self.mine;
+    max-height: 0px;
+}
+
 export component App inherits Window {
     title: "greycard";
     icon: @image-url("../../../assets/icon/greycard.svg");
@@ -1909,6 +1934,43 @@ export component App inherits Window {
             : view == "film" ? "Film" : "";
         return root.shown-tab == tab
             && root.section-shown(view, section, root.panels-epoch, root.section-resets);
+    }
+    /// The prototype of tabs on both sides (docs/notes/custom-workspaces.md),
+    /// off unless the host turns it on (`GREYCARD_BOTH_SIDES`). The one
+    /// section stack is repeated over `stack-sides`: off, that is the
+    /// one main area and the window is as it was.
+    in property <bool> both-sides: false;
+    in property <[StackSide]> stack-sides: [{ left: false, areas: [{ name: "main", pinned: false, main: true, sections: [] }] }];
+    /// Whether the main area leaves a section out because another area
+    /// on its side has it pinned. Asked again as `areas-epoch` moves.
+    in property <int> areas-epoch;
+    pure callback area-skips(string, int) -> bool;
+    /// The tallest a pinned area gets before it scrolls. Fixed: taken from
+    /// the window's height it is a binding loop, the window's least height
+    /// being its panels'.
+    out property <length> pin-limit: 300px;
+    pure function side-pins(side: StackSide) -> bool {
+        return side.areas.length > 1;
+    }
+    pure function area-drawn(area: StackArea) -> bool {
+        return area.main ? root.picture-tab : root.workspace == "develop" && !root.frozen && !root.grid-open;
+    }
+    pure function area-view(area: StackArea) -> string {
+        return area.main ? root.stack-view : area.name;
+    }
+    pure function area-order(area: StackArea) -> [string] {
+        return area.main ? root.panel-order : area.sections;
+    }
+    /// `shows`, for an area: the main one as the tab shown has it, any
+    /// other as a custom tab, every section it lists.
+    pure function area-shows(area: StackArea, view: string, section: string) -> bool {
+        if (!area.main) { return true; }
+        return root.shows(view, section) && !(root.both-sides && root.area-skips(section, root.areas-epoch));
+    }
+    /// Whether an area draws a mask's own sections: the main one on the
+    /// Masks tab with a mask chosen.
+    pure function area-masks(area: StackArea) -> bool {
+        return area.main && root.shown-tab == "Masks" && root.target > 0;
     }
     /// The Settings sheet's Tabs category: Develop's tabs, the sections
     /// of the one being edited (its id in `tab-editing`), the icons a
@@ -7198,14 +7260,53 @@ export component App inherits Window {
                     opacity: root.panel-scroll < 0 ? 1 : 0;
                     animate opacity { duration: Motion.fade; }
                 }
+                // One box a side. The right side's is this panel's own room. The
+                // left side's takes none here and is drawn over the left pane's
+                // place, which the prototype leaves empty: nothing between this
+                // panel and the window clips, so it is drawn and pressed there.
+                for side in root.stack-sides: side-box := Rectangle {
+                    min-height: side.left ? 0px : side-column.min-height;
+                    max-height: side.left ? 0px : side-column.max-height;
+                    preferred-height: side.left ? 0px : side-column.preferred-height;
+                    vertical-stretch: side.left ? 0 : 1;
+                    if side.left && !root.left-hidden: Rectangle {
+                        x: side-column.x;
+                        y: side-column.y;
+                        width: side-column.width;
+                        height: side-column.height;
+                        background: Theme.surface;
+                        TouchArea { scroll-event(e) => { return accept; } }
+                    }
+                    side-column := VerticalLayout {
+                    x: side.left ? root.edge-l - side-box.absolute-position.x : 0px;
+                    y: side.left ? root.top-h - side-box.absolute-position.y : 0px;
+                    width: side.left ? root.left-w : side-box.width;
+                    height: side.left ? root.height - root.top-h - root.strip-room - root.edge-b : side-box.height;
+                    visible: !side.left || !root.left-hidden;
                 // Named so the tests find the view's own edges.
-                panel-view := ScrollPane {
-                    content-y <=> root.panel-scroll;
+                for area in side.areas: panel-view := ScrollPane {
+                    // Its scroll is its own. The main area's is `panel-scroll` too (`ScrollLink`, below).
                     keep-in-reach: !root.right-hidden;
                     // A scroll as the sections' reach leaves it: the
                     // ScrollPane pulls the panel back when they get
                     // shorter, in the same frames as a reveal's chase,
                     // and that pull is not the wheel's.
+                    // Whether something at `x`, from `y` down `h`, is among this
+                    // area's sections and not another's: within its side, and
+                    // within its sections wherever they are scrolled to. A pinned
+                    // area's are those in its view, and the scrolling area's those
+                    // in its own or under its foot. Above its top, scrolled out
+                    // under the pinned area, one of its own is in the same place
+                    // as one of the pinned area's: a place cannot tell them apart,
+                    // and it is left to Slint's own reveal of what takes the focus.
+                    pure function holds(x: length, y: length, h: length) -> bool {
+                        let left = self.absolute-position.x;
+                        let top = self.absolute-position.y;
+                        if (x < left || x > left + self.width) { return false; }
+                        if (y + h <= panel-sections.absolute-position.y || y >= panel-sections.absolute-position.y + panel-sections.height) { return false; }
+                        let seen = y + h > top && y < top + self.visible-height;
+                        return area.pinned ? seen : y + h > top || !root.side-pins(side);
+                    }
                     pure function in-reach(s: length) -> length {
                         return clamp(s, min(0px, self.visible-height - self.content-height), 0px);
                     }
@@ -7230,27 +7331,28 @@ export component App inherits Window {
                         if (root.sheet-open()) { return; }
                         let left = self.absolute-position.x;
                         if (SliderKeys.reveal-x < left || SliderKeys.reveal-x > left + self.width) { return; }
+                        if (root.both-sides && !self.holds(SliderKeys.reveal-x, SliderKeys.reveal-y, SliderKeys.reveal-height)) { return; }
                         let top = SliderKeys.reveal-y - self.absolute-position.y;
                         let bottom = top + SliderKeys.reveal-height;
-                        let moved = self.in-reach(root.panel-scroll) != self.in-reach(self.held-scroll);
+                        let moved = self.in-reach(panel-view.content-y) != self.in-reach(self.held-scroll);
                         if (self.user-scrolls != self.held-user-scrolls) {
                             self.held-user-scrolls = self.user-scrolls;
                             self.user-scrolling = true;
                         }
                         if (SliderKeys.by-key || !moved) { self.user-scrolling = false; }
                         let wheeled = self.user-scrolling;
-                        self.held-scroll = root.panel-scroll;
+                        self.held-scroll = panel-view.content-y;
                         if (wheeled) {
                             if (bottom <= 0 || top >= self.visible-height) { Typing.close-all(); }
                             return;
                         }
                         if (top < Theme.space-2) {
-                            root.panel-scroll = min(0px, root.panel-scroll + Theme.space-2 - top);
+                            panel-view.content-y = min(0px, panel-view.content-y + Theme.space-2 - top);
                         } else if (bottom > self.visible-height - Theme.space-2) {
-                            root.panel-scroll = max(min(0px, self.visible-height - self.content-height),
-                                root.panel-scroll - (bottom - self.visible-height + Theme.space-2));
+                            panel-view.content-y = max(min(0px, self.visible-height - self.content-height),
+                                panel-view.content-y - (bottom - self.visible-height + Theme.space-2));
                         }
-                        self.held-scroll = root.panel-scroll;
+                        self.held-scroll = panel-view.content-y;
                     }
                     // A section opened by its header under One section
                     // open at a time: the whole of it in view if it
@@ -7263,11 +7365,13 @@ export component App inherits Window {
                     property <int> revealed-user-scrolls;
                     changed fold-reveal => {
                         if (root.sheet-open()) { return; }
+                        // Another area's section: its own pane brings it into view.
+                        if (root.both-sides && !self.holds(Folds.reveal-x, Folds.reveal-y, Folds.reveal-height)) { return; }
                         let scrolled = self.user-scrolls != self.revealed-user-scrolls;
                         self.revealed-user-scrolls = self.user-scrolls;
                         if (Folds.reveal-first) {
                             Folds.reveal-first = false;
-                        } else if (scrolled && self.in-reach(root.panel-scroll) != self.in-reach(self.revealed-scroll)) {
+                        } else if (scrolled && self.in-reach(panel-view.content-y) != self.in-reach(self.revealed-scroll)) {
                             Folds.let-go += 1;
                             return;
                         }
@@ -7277,10 +7381,10 @@ export component App inherits Window {
                         let by = top < Theme.space-2 ? top - Theme.space-2
                             : bottom > foot ? min(bottom - foot, top - Theme.space-2) : 0px;
                         if (by != 0px) {
-                            root.panel-scroll = clamp(root.panel-scroll - by,
+                            panel-view.content-y = clamp(panel-view.content-y - by,
                                 min(0px, self.visible-height - self.content-height), 0px);
                         }
-                        self.revealed-scroll = root.panel-scroll;
+                        self.revealed-scroll = panel-view.content-y;
                     }
                     // Under a tall scope in a short window the pinned
                     // list, down to its one row, can still want more
@@ -7288,16 +7392,21 @@ export component App inherits Window {
                     // gives up the rest of its room (the pane's own floor
                     // is 50 px) before the footer is pushed under the
                     // strip.
-                    min-height: root.shown-tab == "Masks" ? 0px : 50px;
+                    min-height: area.pinned ? self.pin-height : root.shown-tab == "Masks" ? 0px : 50px;
+                    // A pinned area is as tall as what it holds, up to the limit.
+                    property <length> pin-height: min(panel-sections.preferred-height, root.pin-limit);
+                    max-height: area.pinned ? self.pin-height : 1000000px;
+                    vertical-stretch: area.pinned ? 0 : 1;
                     panel-sections := VerticalLayout {
                         alignment: start;
+                        if area.main: ScrollLink { mine <=> panel-view.content-y; theirs <=> root.panel-scroll; }
                         // The sections meet the panel's left side and
                         // the head above. The right stays clear of the
                         // scroll bar's band, however wide it is.
                         padding-right: max(Theme.space-1, ScrollBars.band + 2px);
                         // Library's Loupe: the photo's card, as the
                         // grid's right sidebar heads with it.
-                        if root.shown-tab == "Cull" && root.file-name != "": loupe-card := PhotoCard {
+                        if area.main && root.shown-tab == "Cull" && root.file-name != "": loupe-card := PhotoCard {
                             padding-top: Theme.space-2;
                             padding-bottom: Theme.space-2;
                             file-name: root.file-name;
@@ -7313,7 +7422,7 @@ export component App inherits Window {
                             expanded <=> root.info-expanded;
                             toggled => { root.info-toggled(); }
                         }
-                        if root.shown-tab == "Cull": cull-stack := SectionStack {
+                        if area.main && root.shown-tab == "Cull": cull-stack := SectionStack {
                             view: "cull";
                             count: root.cull-order.length;
                             movable: root.cull-order.length > 1;
@@ -7324,7 +7433,7 @@ export component App inherits Window {
                             started => { keys.focus(); }
                             moved-section(v, from, to, next) => { root.section-moved(v, from, to, next); }
                             scroll-by(d) => {
-                                root.panel-scroll = clamp(root.panel-scroll + d,
+                                panel-view.content-y = clamp(panel-view.content-y + d,
                                     min(0px, panel-view.visible-height - panel-view.content-height), 0px);
                             }
                             for section[i] in root.cull-order: SectionSlot {
@@ -7412,10 +7521,10 @@ export component App inherits Window {
                         // both tabs and keep their place, their folds, and their fields'
                         // state across a switch between them. A section of one tab only
                         // holds nothing on the other and takes no room there.
-                        if root.picture-tab: develop-stack := SectionStack {
-                            view: root.stack-view;
-                            count: root.panel-order.length;
-                            movable: root.panel-order.length > 1;
+                        if root.area-drawn(area): develop-stack := SectionStack {
+                            view: root.area-view(area);
+                            count: root.area-order(area).length;
+                            movable: root.area-order(area).length > 1;
                             viewport-x: panel-view.absolute-position.x;
                             viewport-y: panel-view.absolute-position.y;
                             viewport-width: panel-view.width;
@@ -7423,13 +7532,13 @@ export component App inherits Window {
                             started => { keys.focus(); }
                             moved-section(v, from, to, next) => { root.section-moved(v, from, to, next); }
                             scroll-by(d) => {
-                                root.panel-scroll = clamp(root.panel-scroll + d,
+                                panel-view.content-y = clamp(panel-view.content-y + d,
                                     min(0px, panel-view.visible-height - panel-view.content-height), 0px);
                             }
-                            for section[i] in root.panel-order: slot := SectionSlot {
+                            for section[i] in root.area-order(area): slot := SectionSlot {
                                 index: i;
                                 drag: develop-stack.state;
-                                ghost: root.ghosted(section);
+                                ghost: area.main && root.ghosted(section);
                                 // A section drawn though hidden from its tab, for the edit it holds
                                 ghost-note: @tr("Hidden");
                                 consider(at, top) => { develop-stack.consider(at, top); }
@@ -7437,7 +7546,7 @@ export component App inherits Window {
                                 // put it, once it is laid out: its name takes the keys.
                                 Timer {
                                     interval: 1ms;
-                                    running: section == "mask" && root.mask-reveal-wanted
+                                    running: area.main && section == "mask" && root.mask-reveal-wanted
                                         && root.shown-tab == "Masks" && root.target > 0;
                                     // Its top to the view's, by its place in the
                                     // sections and not in the window: the list
@@ -7446,11 +7555,11 @@ export component App inherits Window {
                                     triggered => {
                                         root.mask-reveal-wanted = false;
                                         let at = slot.absolute-position.y - panel-sections.absolute-position.y;
-                                        root.panel-scroll = clamp(Theme.space-1 - at,
+                                        panel-view.content-y = clamp(Theme.space-1 - at,
                                             min(0px, panel-view.visible-height - panel-view.content-height), 0px);
                                     }
                                 }
-                                if section == "mask" && root.shown-tab == "Masks" && root.target > 0: mask-section := AdjustmentsSection {
+                                if section == "mask" && root.area-masks(area): mask-section := AdjustmentsSection {
                                     shape-lit <=> root.shape-lit;
                                     shape-lit-changed => { root.lit-changed(); }
                                     reorderable: develop-stack.movable;
@@ -7530,7 +7639,7 @@ export component App inherits Window {
                                     renamed => { root.renamed(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "look" && root.shows("develop", section): LookSection {
+                                if section == "look" && root.area-shows(area, "develop", section): LookSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -7567,7 +7676,7 @@ export component App inherits Window {
                                     match-asked => { root.match-asked(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "white-balance" && root.shows("develop", section): WhiteBalanceSection {
+                                if section == "white-balance" && root.area-shows(area, "develop", section): WhiteBalanceSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -7606,7 +7715,7 @@ export component App inherits Window {
                                 // The chosen mask's own white balance: the light
                                 // under it, where that is not the light under the
                                 // rest. Off until switched on.
-                                if section == "white-balance" && root.shown-tab == "Masks" && root.target > 0: WhiteBalanceSection {
+                                if section == "white-balance" && root.area-masks(area): WhiteBalanceSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7634,7 +7743,7 @@ export component App inherits Window {
                                     monochrome: root.monochrome-open;
                                     develop-changed => { root.view-changed(); }
                                 }
-                                if section == "camera" && root.shows("develop", section): CameraSection {
+                                if section == "camera" && root.area-shows(area, "develop", section): CameraSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -7662,7 +7771,7 @@ export component App inherits Window {
                                     camera-profile-group-toggled(key) => { root.camera-profile-group-toggled(key); }
                                     camera-profiles-all-changed => { root.camera-profiles-all-changed(); }
                                 }
-                                if section == "light" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): LightSection {
+                                if section == "light" && (root.area-shows(area, "develop", section) || (root.area-masks(area))): LightSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -7697,7 +7806,7 @@ export component App inherits Window {
                                     show-highlight-fill: root.target == 0 && root.highlight-fill-shown;
                                     develop-changed => { root.develop-changed(); }
                                 }
-                                if section == "color" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): ColorSection {
+                                if section == "color" && (root.area-shows(area, "develop", section) || (root.area-masks(area))): ColorSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -7719,7 +7828,7 @@ export component App inherits Window {
                                     dull: root.dull;
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "curves" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): CurvesSection {
+                                if section == "curves" && (root.area-shows(area, "develop", section) || (root.area-masks(area))): CurvesSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -7764,7 +7873,7 @@ export component App inherits Window {
                                     parametric-changed => { root.parametric-changed(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "mixer" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): MixerSection {
+                                if section == "mixer" && (root.area-shows(area, "develop", section) || (root.area-masks(area))): MixerSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -7797,7 +7906,7 @@ export component App inherits Window {
                                 // Global only: a mask carries a look, and a
                                 // picture is mono or it is not, so this one
                                 // is not offered on the Masks tab.
-                                if section == "black-and-white" && root.shows("develop", section): BlackWhiteSection {
+                                if section == "black-and-white" && root.area-shows(area, "develop", section): BlackWhiteSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -7823,7 +7932,7 @@ export component App inherits Window {
                                     bw-reset => { root.bw-reset(); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "grading" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): GradingSection {
+                                if section == "grading" && (root.area-shows(area, "develop", section) || (root.area-masks(area))): GradingSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -7866,7 +7975,7 @@ export component App inherits Window {
                                 // and a look's, so the global picture and
                                 // every mask can carry one, each with its
                                 // switch.
-                                if section == "tint" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): TintSection {
+                                if section == "tint" && (root.area-shows(area, "develop", section) || (root.area-masks(area))): TintSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -7907,7 +8016,7 @@ export component App inherits Window {
                                 // and the sharpen's delta the develop keeps
                                 // beside the picture; and its share of the
                                 // output sharpen, put on at the finish.
-                                if section == "detail" && root.shown-tab == "Masks" && root.target > 0: DetailSection {
+                                if section == "detail" && root.area-masks(area): DetailSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7937,7 +8046,7 @@ export component App inherits Window {
                                     detail-output-threshold-own <=> root.local-output-sharpen-threshold-own;
                                     develop-changed => { root.view-changed(); }
                                 }
-                                if section == "noise" && root.shows("develop", section): NoiseSection {
+                                if section == "noise" && root.area-shows(area, "develop", section): NoiseSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -7968,7 +8077,7 @@ export component App inherits Window {
                                     develop-changed => { root.develop-changed(); }
                                     merge-again => { root.merge-again(); }
                                 }
-                                if section == "lens" && root.shows("develop", section): LensSection {
+                                if section == "lens" && root.area-shows(area, "develop", section): LensSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -8033,7 +8142,7 @@ export component App inherits Window {
                                 // Structure of the engine's guided filter: a
                                 // develop op, so the worker runs it, after the
                                 // retouch and before the sharpen.
-                                if section == "detail" && root.shows("develop", section): DetailSection {
+                                if section == "detail" && root.area-shows(area, "develop", section): DetailSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -8054,7 +8163,7 @@ export component App inherits Window {
                                     detail-dehaze <=> root.detail-dehaze;
                                     develop-changed => { root.develop-changed(); }
                                 }
-                                if section == "sharpen" && root.shows("develop", section): SharpenSection {
+                                if section == "sharpen" && root.area-shows(area, "develop", section): SharpenSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -8081,7 +8190,7 @@ export component App inherits Window {
                                 }
                                 // The unsharp mask on the finished picture,
                                 // after the tone work: the viewport's to draw.
-                                if section == "output-sharpen" && root.shows("develop", section): OutputSharpenSection {
+                                if section == "output-sharpen" && root.area-shows(area, "develop", section): OutputSharpenSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -8103,7 +8212,7 @@ export component App inherits Window {
                                 }
                                 // The chosen mask's own Grain: its Amount added to
                                 // the picture's, a look control put on at the output.
-                                if section == "grain" && root.shown-tab == "Masks" && root.target > 0: GrainSection {
+                                if section == "grain" && root.area-masks(area): GrainSection {
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8120,7 +8229,7 @@ export component App inherits Window {
                                     local-amount <=> root.local-grain-amount;
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "proof" && root.shows("develop", section): ProofSection {
+                                if section == "proof" && root.area-shows(area, "develop", section): ProofSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -8138,7 +8247,7 @@ export component App inherits Window {
                                     proof-changed => { root.proof-changed(); }
                                     choose-proof-file => { root.choose-proof-file(); }
                                 }
-                                if section == "monitor" && root.shows("develop", section): MonitorSection {
+                                if section == "monitor" && root.area-shows(area, "develop", section): MonitorSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -8160,7 +8269,7 @@ export component App inherits Window {
                                     canvas-names: root.canvas-names;
                                     canvas-changed => { root.canvas-changed(); }
                                 }
-                                if section == "demosaic" && root.shows("develop", section): DemosaicSection {
+                                if section == "demosaic" && root.area-shows(area, "develop", section): DemosaicSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -8192,7 +8301,7 @@ export component App inherits Window {
                                 // picture's, with the film data or without.
                                 // Global only: a picture is a negative or it
                                 // is not, so it is not offered on the Masks tab.
-                                if section == "negative" && root.shows("film", section): NegativeSection {
+                                if section == "negative" && root.area-shows(area, "film", section): NegativeSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -8224,7 +8333,7 @@ export component App inherits Window {
                                     develop-changed => { root.develop-changed(); }
                                     apply-to-roll => { root.negative-apply-to-roll(); }
                                 }
-                                if section == "film" && root.film-shown && root.shows("film", section): FilmSection {
+                                if section == "film" && root.film-shown && root.area-shows(area, "film", section): FilmSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -8257,7 +8366,7 @@ export component App inherits Window {
                                     fetch-enabled: root.film-data-fetch-enabled;
                                     fetch => { root.film-data-fetch(); }
                                 }
-                                if section == "vignette" && root.shows("effects", section): VignetteSection {
+                                if section == "vignette" && root.area-shows(area, "effects", section): VignetteSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -8280,7 +8389,7 @@ export component App inherits Window {
                                     pick-started(a) => { root.pick-started(a); }
                                     view-changed => { root.view-changed(); }
                                 }
-                                if section == "grain" && root.shows("effects", section): GrainSection {
+                                if section == "grain" && root.area-shows(area, "effects", section): GrainSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -8308,7 +8417,7 @@ export component App inherits Window {
                                 // op, after the Detail section and before the
                                 // sharpen, each effect a section with its own
                                 // switch.
-                                if section == "bloom" && root.shows("effects", section): BloomSection {
+                                if section == "bloom" && root.area-shows(area, "effects", section): BloomSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -8327,7 +8436,7 @@ export component App inherits Window {
                                     bloom-threshold <=> root.bloom-threshold;
                                     develop-changed => { root.develop-changed(); }
                                 }
-                                if section == "halation" && root.shows("effects", section): HalationSection {
+                                if section == "halation" && root.area-shows(area, "effects", section): HalationSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -8350,7 +8459,7 @@ export component App inherits Window {
                                     hue-circle: root.hue-circle;
                                     develop-changed => { root.develop-changed(); }
                                 }
-                                if section == "diffusion" && root.shows("effects", section): DiffusionSection {
+                                if section == "diffusion" && root.area-shows(area, "effects", section): DiffusionSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -8370,7 +8479,7 @@ export component App inherits Window {
                                 }
                                 // The lens blur: a develop op, after the
                                 // retouch and before the Detail section.
-                                if section == "lens-blur" && root.shows("effects", section): LensBlurSection {
+                                if section == "lens-blur" && root.area-shows(area, "effects", section): LensBlurSection {
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
                                     favorite-clicked => { root.star(section); }
@@ -8397,7 +8506,7 @@ export component App inherits Window {
                                 }
                             }
                         }
-                        if root.shown-tab == "Crop": crop-stack := SectionStack {
+                        if area.main && root.shown-tab == "Crop": crop-stack := SectionStack {
                             view: "crop";
                             count: root.crop-order.length;
                             movable: root.crop-order.length > 1;
@@ -8408,7 +8517,7 @@ export component App inherits Window {
                             started => { keys.focus(); }
                             moved-section(v, from, to, next) => { root.section-moved(v, from, to, next); }
                             scroll-by(d) => {
-                                root.panel-scroll = clamp(root.panel-scroll + d,
+                                panel-view.content-y = clamp(panel-view.content-y + d,
                                     min(0px, panel-view.visible-height - panel-view.content-height), 0px);
                             }
                             for section[i] in root.crop-order: SectionSlot {
@@ -8515,7 +8624,7 @@ export component App inherits Window {
                                 }
                             }
                         }
-                        if root.shown-tab == "Retouch": retouch-stack := SectionStack {
+                        if area.main && root.shown-tab == "Retouch": retouch-stack := SectionStack {
                             view: "retouch";
                             count: root.retouch-order.length;
                             movable: root.retouch-order.length > 1;
@@ -8526,7 +8635,7 @@ export component App inherits Window {
                             started => { keys.focus(); }
                             moved-section(v, from, to, next) => { root.section-moved(v, from, to, next); }
                             scroll-by(d) => {
-                                root.panel-scroll = clamp(root.panel-scroll + d,
+                                panel-view.content-y = clamp(panel-view.content-y + d,
                                     min(0px, panel-view.visible-height - panel-view.content-height), 0px);
                             }
                             for section[i] in root.retouch-order: SectionSlot {
@@ -8569,7 +8678,7 @@ export component App inherits Window {
                                 }
                             }
                         }
-                        if root.shown-tab == "Info": VerticalLayout {
+                        if area.main && root.shown-tab == "Info": VerticalLayout {
                             if root.file-name != "": develop-card := PhotoCard {
                                 one-line: true;
                                 padding-top: Theme.space-2;
@@ -8628,6 +8737,8 @@ export component App inherits Window {
                         }
                     }
                 }
+                } // side-column
+                } // side-box
                 }
             }
         }
@@ -9024,7 +9135,7 @@ export component App inherits Window {
     // and over the grid, which covers everything else. Put away by F7
     // or Tab: gone altogether. At zero width its wrapping texts would
     // grow tall.
-    if !root.left-hidden: Rectangle {
+    if !root.left-hidden && !root.both-sides: Rectangle {
         x: root.edge-l;
         y: root.top-h;
         width: root.left-w;
