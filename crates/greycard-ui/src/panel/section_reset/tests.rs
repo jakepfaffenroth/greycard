@@ -230,11 +230,12 @@ fn the_window_draws_a_reset_on_every_section_that_has_one() {
         v.sort_unstable();
         v
     };
-    // The picture's sections ask `shows` (`panel::panels`); the Crop
-    // tab's name no tab.
-    let develop = names(&|c| c.contains("root.shows(") || !c.contains("shown-tab"));
+    // The picture's sections ask `area-shows`, which for the panel's
+    // own area is `shows` (`panel::panels`), and a mask's `area-masks`;
+    // the Crop tab's name neither.
+    let develop = names(&|c| c.contains("root.area-shows(") || !c.contains("root.area-masks("));
     assert_eq!(develop, sorted(SECTIONS), "Develop's and the Crop tab's");
-    let masks = names(&|c| c.contains("\"Masks\""));
+    let masks = names(&|c| c.contains("root.area-masks("));
     assert_eq!(masks, sorted(MASK_SECTIONS), "a mask's");
 }
 

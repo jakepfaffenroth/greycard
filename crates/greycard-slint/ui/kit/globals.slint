@@ -76,6 +76,8 @@ export global Folds {
     // view as the others fold: counted up at each of its moves, and
     // where it is in the window.
     in-out property <int> reveal: 0;
+    // Its middle across, by which the area it is in knows it for its own.
+    in-out property <length> reveal-x;
     in-out property <length> reveal-y;
     in-out property <length> reveal-height;
     // Whether this reveal is the opening's first (the panel clears it

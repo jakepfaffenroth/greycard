@@ -283,6 +283,7 @@ export component Section inherits VerticalLayout {
     changed let-go => { root.chased = false; }
     function show-opened() {
         if (!root.chased) { return; }
+        Folds.reveal-x = root.absolute-position.x + root.width / 2;
         Folds.reveal-y = root.absolute-position.y;
         Folds.reveal-height = root.height;
         Folds.reveal += 1;
