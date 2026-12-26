@@ -1941,8 +1941,9 @@ export component App inherits Window {
     /// one main area and the window is as it was.
     in property <bool> both-sides: false;
     in property <[StackSide]> stack-sides: [{ left: false, areas: [{ name: "main", pinned: false, main: true, sections: [] }] }];
-    /// Whether the main area leaves a section out because another area
-    /// on its side has it pinned. Asked again as `areas-epoch` moves.
+    /// Whether the main area leaves a section of the picture's out because
+    /// another area lists it, so that it is drawn once. Asked again as
+    /// `areas-epoch` moves.
     in property <int> areas-epoch;
     pure callback area-skips(string, int) -> bool;
     /// The tallest a pinned area gets before it scrolls. Fixed: taken from

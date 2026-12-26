@@ -136,7 +136,9 @@ pub(crate) fn install(app: &App) {
 }
 
 /// A section taken from whichever area lists it and put last in the
-/// area `to`; to "main", given back to the tab it is of.
+/// area `to`; to "main", given back to the tab it is of. The tests'
+/// alone: the window has no way to ask for it yet.
+#[cfg(test)]
 pub(crate) fn move_to(app: &App, section: &str, to: &str) {
     LISTS.with(|l| {
         let l = l.borrow();
