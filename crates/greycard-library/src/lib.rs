@@ -36,7 +36,6 @@ use rusqlite::{Connection, OpenFlags, OptionalExtension, params};
 
 pub mod bursts;
 pub mod carry;
-pub mod collection_sets;
 pub mod collections;
 pub mod export_record;
 mod far;

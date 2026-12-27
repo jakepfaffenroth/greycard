@@ -353,7 +353,6 @@ mod tests {
                 ..Default::default()
             })
             .collect();
-        app.set_collection_lines(lines_of(&chips));
         app.set_collections(ModelRc::new(VecModel::from(chips)));
         app.set_grid_open(true);
         settle(&app);
@@ -612,19 +611,6 @@ mod tests {
         );
     }
 
-    /// The pane's tree of collections at the top level, as the window
-    /// draws `chips`.
-    fn lines_of(chips: &[CollectionChip]) -> ModelRc<crate::CollectionLine> {
-        let lines: Vec<crate::CollectionLine> = chips
-            .iter()
-            .map(|chip| crate::CollectionLine {
-                chip: chip.clone(),
-                ..Default::default()
-            })
-            .collect();
-        ModelRc::new(VecModel::from(lines))
-    }
-
     /// Library's pane with FOLDERS and COLLECTIONS open, `rows` rows
     /// each, in `order`.
     fn library_pane(rows: usize, order: &[&str]) -> App {
@@ -636,7 +622,6 @@ mod tests {
                 ..Default::default()
             })
             .collect();
-        app.set_collection_lines(lines_of(&chips));
         app.set_collections(ModelRc::new(VecModel::from(chips)));
         app.set_grid_open(true);
         let order: Vec<slint::SharedString> = order.iter().map(|s| (*s).into()).collect();

@@ -1062,8 +1062,6 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             st.views.collections =
                 crate::collections::Store::load(crate::collections::Store::dir_beside(path));
             crate::panel::collections::carry_recent(&mut st, &remembered.recent_collections);
-            st.views.collections_held.open =
-                remembered.collection_sets_open.iter().cloned().collect();
             crate::panel::collections::show(&st, &app);
             // The keyword libraries, and the keywords used last.
             crate::panel::keyword_library::load(&mut st, path);
@@ -2823,7 +2821,6 @@ fn merged(
         rawtherapee_answered,
         preset_favorites,
         preset_folds,
-        collection_sets_open,
         thumb_cache_mb,
         preview_cache_mb,
         network_poll_minutes,
@@ -2942,7 +2939,6 @@ fn merged(
     settings.favorite_sections = favorite_sections;
     settings.preset_favorites = preset_favorites;
     settings.preset_folds = preset_folds;
-    settings.collection_sets_open = collection_sets_open;
     settings.thumb_cache_mb = thumb_cache_mb;
     settings.preview_cache_mb = preview_cache_mb;
     settings.network_poll_minutes = network_poll_minutes;
@@ -3397,8 +3393,6 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         // Written as a star or a fold changes; the caller keeps the file's.
         preset_favorites: Vec::new(),
         preset_folds: Vec::new(),
-        // Written as a collection set opens or shuts.
-        collection_sets_open: Vec::new(),
         // Written as each folder opens.
         recent_folders: Vec::new(),
         recent_collections: Vec::new(),
