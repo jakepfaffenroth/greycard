@@ -60,7 +60,7 @@ const COUNTED: [AccessibleRole; 3] = [
 /// switch, a row of choices' group) drops a count under its pin. Raise
 /// a pin when a place gains controls; lower one only for a control
 /// taken out on purpose.
-const LEAST: [(&str, [usize; 3]); 41] = [
+const LEAST: [(&str, [usize; 3]); 42] = [
     ("Cull", [51, 20, 15]),
     ("the Crop tab", [54, 1, 1]),
     ("the Develop tab", [77, 20, 16]),
@@ -458,7 +458,7 @@ fn walk() -> Vec<(String, Survey)> {
     app.set_export_border(true);
     settle(&app);
     type Sheet = (&'static str, fn(&App, bool));
-    let sheets: [Sheet; 24] = [
+    let sheets: [Sheet; 25] = [
         ("the sync sheet", App::set_sync_open),
         ("the collection sheet", App::set_collection_sheet_open),
         ("the archive sheet", App::set_archive_open),

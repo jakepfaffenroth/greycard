@@ -10,11 +10,13 @@
 // and deleting it, which deletes its file and touches no frame. A
 // right-click on a set offers a collection or a set made in it, a new
 // name for it, and deleting it, which moves what it held up a level. A
-// collection dragged onto a set goes into it; Esc puts it back.
+// collection dragged onto a set goes into it; Esc puts it back. Frames
+// dragged from the grid or the filmstrip onto a collection filled by
+// hand go into it.
 
 import { PopMenu, PopItem, PopLine } from "../kit/menu.slint";
 import { Theme } from "../theme.slint";
-import { CollectionDrag, Section, ScrollPane, EmptyLink } from "../controls.slint";
+import { CollectionDrag, FrameDrag, Section, ScrollPane, EmptyLink } from "../controls.slint";
 import { CollectionChip, CollectionLine } from "../structs.slint";
 
 component CollectionRow inherits Rectangle {
@@ -25,7 +27,7 @@ component CollectionRow inherits Rectangle {
     callback toggled();
     callback menu(length, length);
     pure callback menu-shown() -> bool;
-    /// Lit as where a collection dragged now would go.
+    /// Lit as where a collection or the frames dragged now would go.
     in property <bool> target;
     /// A collection's row held and moved a few pixels, then where the
     /// pointer is in the window as it moves and as it is let go.
@@ -249,6 +251,21 @@ export component CollectionsSection inherits Section {
     property <int> drag-cancels: CollectionDrag.cancels;
     changed drag-cancels => { root.drag-off(); }
 
+    /// The row under frames dragged from the grid or the filmstrip, -1
+    /// for none: one filled by hand, never a smart one, whose filter
+    /// says what it holds.
+    property <int> frame-drop: -1;
+    function frame-drop-on(k: int) {
+        root.frame-drop = k;
+        if (k >= 0 && k < root.lines.length) {
+            FrameDrag.target-collection = root.lines[k].chip.id;
+            FrameDrag.target-name = root.lines[k].chip.name;
+            return;
+        }
+        FrameDrag.target-collection = "";
+        if (FrameDrag.target-row < 0 && FrameDrag.target-root == "") { FrameDrag.target-name = ""; }
+    }
+
     title: @tr("COLLECTIONS");
     collapsed <=> root.collapsed-collections;
     shares: true;
@@ -369,15 +386,30 @@ export component CollectionsSection inherits Section {
                 self.drag-y = y - pane.absolute-position.y;
                 self.aim();
             }
+            // Frames dragged over the rows in sight, as the folders' pane
+            // follows them, and the row they are over.
+            property <length> held-y: FrameDrag.y - pane.absolute-position.y;
+            property <bool> held: FrameDrag.active && !root.collapsed-collections
+                && pane.width > 0px && pane.visible-height > 0px
+                && FrameDrag.x >= pane.absolute-position.x
+                && FrameDrag.x < pane.absolute-position.x + pane.width
+                && self.held-y >= 0px && self.held-y < pane.visible-height;
+            property <int> live-drop: self.held ? self.row-at(self.held-y) : -1;
+            changed live-drop => { root.frame-drop-on(self.live-drop); }
+            function row-at(y: length) -> int {
+                let k = Math.floor((y - pane.content-y - rows.padding-top) / root.pitch);
+                return k < 0 || k >= root.lines.length || root.lines[k].is-set || root.lines[k].chip.smart ? -1 : k;
+            }
             // A drag held near the top or the bottom of the rows in sight
-            // scrolls them, faster the nearer the edge, so a set out of
+            // scrolls them, faster the nearer the edge, so a row out of
             // sight can be reached: a row and a half deep, and past the
             // edge as fast as it goes. -1 is up at the edge, 1 down.
             property <length> edge: root.pitch * 1.5;
-            property <float> lean: root.drag-id == "" || self.drag-x < 0px || self.drag-x >= pane.width ? 0
-                : self.drag-y < self.edge ? -min(1, (self.edge - self.drag-y) / self.edge)
-                : self.drag-y > pane.visible-height - self.edge
-                    ? min(1, (self.drag-y - pane.visible-height + self.edge) / self.edge)
+            property <length> lean-y: self.held ? self.held-y : self.drag-y;
+            property <float> lean: !self.held && (root.drag-id == "" || self.drag-x < 0px || self.drag-x >= pane.width) ? 0
+                : self.lean-y < self.edge ? -min(1, (self.edge - self.lean-y) / self.edge)
+                : self.lean-y > pane.visible-height - self.edge
+                    ? min(1, (self.lean-y - pane.visible-height + self.edge) / self.edge)
                 : 0;
             Timer {
                 interval: 16ms;
@@ -387,6 +419,7 @@ export component CollectionsSection inherits Section {
                     pane.content-y = -clamp(-pane.content-y + box.lean * 12px, 0px, box.scroll-room);
                     // The rows moved under a pointer that did not.
                     box.aim();
+                    root.frame-drop-on(box.row-at(box.held-y));
                 }
             }
             pane := ScrollPane {
@@ -394,13 +427,13 @@ export component CollectionsSection inherits Section {
                     spacing: 1px;
                     // Clear of the scroll bar's band, as the folders' rows are.
                     padding-right: Theme.scrollbar-band;
-                    for l in root.lines: collection-row := CollectionRow {
+                    for l[i] in root.lines: collection-row := CollectionRow {
                         // Its key, for automation: the collection's id, or
                         // the set's path.
                         accessible-id: l.is-set ? "set:" + l.path : l.chip.id;
                         line: l;
                         ctrl-click-menu: root.ctrl-click-menu;
-                        target: root.drop-ok && l.is-set && l.path == root.drop-set;
+                        target: (root.drop-ok && l.is-set && l.path == root.drop-set) || i == root.frame-drop;
                         menu-shown => { return root.menu-shown(); }
                         clicked => {
                             if (l.is-set) { root.set-toggled(l.path); } else { root.picked(l.chip.id); }
