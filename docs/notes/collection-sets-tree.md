@@ -14,8 +14,8 @@ Each collection and smart collection already has a `set`, a slash path
 and nothing more: no file, no id, and no frames of its own. The tree is
 worked out from the paths each time the pane is shown, so the collection
 files do not change, an older build reads them as it did, and a name
-typed with slashes in one shows up in its sets here. A set goes when the
-last collection in it does, as before.
+typed with slashes in one shows up in its sets here. An empty set is kept
+since [organize-collection-sets](organize-collection-sets.md).
 
 A path is drawn at most 8 sets deep (`DEEPEST`), 96 px of indent, which
 leaves a name some room. A collection deeper than that sits in the last
@@ -32,7 +32,8 @@ tree and the totals are `Store::tree` and `Store::frames_in`, in
 The rows take the Folders pane's shape: a triangle slot at each depth, so
 names line up, and 12 px of indent a level. At each level the sets come
 first by name, then the collections, then the smart ones. A click on a
-set's row opens or shuts it, as its triangle does. A set has no menu yet.
+set's row opens or shuts it, as its triangle does. Its menu and the drag
+are in [organize-collection-sets](organize-collection-sets.md).
 
 A collection whose name is also a set's (`Clients` beside `Clients/Acme`)
 keeps a row of its own under the sets.

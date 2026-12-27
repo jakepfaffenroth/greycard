@@ -509,11 +509,12 @@ export struct CollectionLine {
     /// A set's row, not a collection's.
     is-set: bool,
     /// A set's path, slashed (`Clients/2026`); its own name is
-    /// `chip.name`. Empty for a collection.
+    /// `chip.name`. A collection's, the path of the set it is in.
     path: string,
     depth: int,
-    /// A set open.
+    /// A set open, and whether it holds anything to open.
     expanded: bool,
+    filled: bool,
     /// The collection; for a set, only its name and its frame count.
     chip: CollectionChip,
 }

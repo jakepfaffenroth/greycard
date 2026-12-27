@@ -2720,6 +2720,11 @@ pub(crate) fn at_exit(app: &App, state: &Rc<Shared>, choices: &Choices) {
             // The frame chosen, should the timer not have
             // kept it yet.
             keep_last_file(&mut st, &app);
+            // A set just renamed or deleted: the files in it, waited for
+            // while they move.
+            st.views
+                .collections
+                .finish_writes(crate::sync::QUIT_WRITE_WAIT);
             // The collections' and stacks' copies asked for, a
             // moment's wait: one held up goes at the next launch.
             if let Some(c) = &st.views.collections.carrier {
@@ -2732,10 +2737,15 @@ pub(crate) fn at_exit(app: &App, state: &Rc<Shared>, choices: &Choices) {
 /// The writes after the loop returns: the choices once more, and
 /// the frame chosen, for a loop whose exit hook did not run (a panic on a
 /// lost device, `gpu_lost::survive`): the start again opens on the
-/// frame last open. Spent by the hook if it ran.
+/// frame last open; and a renamed set's files. Spent by the hook if it
+/// ran.
 pub(crate) fn after_loop(app: &App, state: &Rc<Shared>, choices: &Choices) {
     choices.write(app, &state.borrow(), true);
-    keep_last_file(&mut state.borrow_mut(), app);
+    let mut st = state.borrow_mut();
+    keep_last_file(&mut st, app);
+    st.views
+        .collections
+        .finish_writes(crate::sync::QUIT_WRITE_WAIT);
 }
 
 /// The loop is exiting: the choices are written while the window is
