@@ -17,7 +17,8 @@ undo, see [Presets, history and several frames](presets-and-history.md).
 ### Camera preview first
 
 When you open a frame, you first see the camera's own JPEG, marked
-"camera preview". greycard's develop replaces it a second or two
+"Camera preview", or "JPEG beside the raw" when it comes from the
+camera's JPEG file. greycard's develop replaces it a second or two
 later. Droppers and drawing tools wait for the develop, but you can
 pan and zoom straight away.
 
@@ -114,6 +115,15 @@ panel". The word goes when you click, press a key, or scroll.
   the number shows it (Ctrl+Shift with the wheel on a slider not
   clicked). Hold Shift while dragging a slider and it moves a tenth as
   far as the mouse does.
+- **Clipping preview:** hold **Alt** (**Option** on a Mac) while dragging
+  a tone slider in LIGHT or **Dehaze**. For **Exposure**, **Highlights**,
+  and **Whites**, the picture turns black and shows only pixels that clip
+  to white. For **Shadows**, **Blacks**, and **Dehaze**, it turns white
+  and shows only pixels that clip to black. See
+  [Clipping](scopes-and-color.md#clipping) for the channel colors. On
+  **Threshold** in SHARPEN and OUTPUT SHARPEN, holding Alt shows the
+  sharpening mask instead. If your Linux desktop moves the window on
+  Alt+drag, hold **Ctrl+Alt** or start dragging first and then press Alt.
 
 ### Sections
 
@@ -493,21 +503,38 @@ Three wheels: **Shadows**, **Midtones** and **Highlights**.
   The color is read without the wheels and the tint, so a
   second pick on the same spot finds the same hue. Esc, or a control
   in another section, puts it down.
-- Double-click a wheel to clear it.
+- Double-click a wheel to clear it. One linked by a harmony keeps its
+  hue and loses only its strength.
 - Click a wheel, or its name, to choose it. The chosen wheel has a
   ring around it and its name in the accent color.
 - Click a wheel's name to show it larger for finer control. Click it
   again to shrink it. Either click chooses the wheel without moving
   its point.
+- **Harmony** links the wheels' hues by a rule. Choose the wheel to
+  start from, then a rule: that wheel is the **Anchor** and keeps its
+  hue, and the others take theirs from it.
+  - **Monochromatic**: all three at the anchor's hue.
+  - **Analogous**: 30° either side of it.
+  - **Complementary**: one wheel at the opposite hue, the third left
+    free.
+  - **Split complementary**: 30° either side of the opposite hue.
+  - **Triad**: three hues 120° apart.
+
+  A linked wheel has a tick at its rim for its hue, and its distance
+  from the anchor under its name. Change the hue of any linked wheel
+  and they all turn together; each keeps its own strength. The button beside the menu swaps the other two wheels, or
+  under **Complementary** pairs the other one. **Off** unlinks the
+  wheels and leaves their hues where they are.
 - **Hue** (0 to 360°) and **Strength** (0 to 100%) set the chosen
   wheel by number. Choose a wheel by its name to fine-tune it from
   where it stands.
 - **Balance** (−100 to +100) moves the split between shadows and
   highlights.
-- **Reset** clears all three wheels.
+- **Reset** clears all three wheels and sets Harmony to Off.
 
 Each change is a step in the history that names the wheel, such as
-"Color grading shadows 40°".
+"Color grading shadows 40°", or the harmony, such as "Color grading
+harmony Triad".
 
 ## Tint
 

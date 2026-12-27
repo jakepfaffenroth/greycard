@@ -30,9 +30,9 @@ use crate::panel::viewport::{
 use crate::render::{Renderer, View};
 use crate::worker::Worker;
 use crate::{
-    App, Cli, FilterState, MaskBox, MaskPick, STATE, Shared, State, WORKER, chooser, cull, display,
-    export, files, filter, finder, finish, grid, install_callbacks, instance, log, render, report,
-    scope, settings, sheet, tr, worker,
+    AltView, App, Cli, FilterState, MaskBox, MaskPick, STATE, Shared, State, WORKER, chooser, cull,
+    display, export, files, filter, finder, finish, grid, install_callbacks, instance, log, render,
+    report, scope, settings, sheet, tr, worker,
 };
 // What the import also lays at its landing, off the window, in the
 // library.
@@ -363,7 +363,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         slint::BackendSelector::new()
             .require_wgpu_30(config)
             .with_winit_custom_application_handler(fit)
-            .with_winit_window_attributes_hook(opaque_window)
+            .with_winit_window_attributes_hook(|a| {
+                crate::window_fit::title_bar::attributes(opaque_window(a))
+            })
             .select()
             .map(|()| fit_slot)
     };
@@ -837,7 +839,8 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
             folders: remembered.recent_folders.clone(),
             ..Default::default()
         };
-        let tree = crate::tree::Tree::with_subfolders(remembered.folder_tree_subfolders);
+        let tree = crate::tree::Tree::with_subfolders(remembered.folder_tree_subfolders)
+            .with_made(remembered.made_folders.clone());
         let awaiting_index = !facets_wanted.is_empty();
         let mut st = State::empty(Vec::new(), &app);
         st.launch.tweak_at_start = tweak_at_start;
@@ -1200,6 +1203,9 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
         &app,
         crate::gpu_lost::offer(cli.cpu_ops, cli.after_device_loss, cli.gpu_retried),
     );
+    if crate::gpu_lost::no_run_ahead_after(cli.after_device_loss, cli.gpu_retried) {
+        greycard_ai::runtime::HELD.put_ahead_off("the card was lost before this start");
+    }
 
     // Frames drawn, said in the log on a timer from launch: a report
     // of a GPU or memory kept busy by an idle window names the cause.
@@ -1724,6 +1730,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
                         }
                     }
                     let (texture, drew) = renderer.render(vw, vh, &view);
+                    crate::panel::time_drag::frame(pending.is_some());
                     if drew {
                         crate::panel::drag::drawn(st.develop.drawn_generation, |done| {
                             renderer.when_done(done)
@@ -2041,6 +2048,7 @@ pub(crate) fn main() -> Result<std::process::ExitCode> {
     // Never in a run the command line owns, which fails as it did, nor
     // in one chosen by hand.
     let owned = crate::open_note::scripted(&cli);
+    crate::panel::time_drag::start(&app, &cli.time_drag);
     crate::software_start::watch_surface();
     let ran = match crate::software_start::survive_setup(
         || crate::gpu_lost::survive(|| app.run(), Ok(())),
@@ -2798,6 +2806,7 @@ fn merged(
         grid_wheel,
         info_expanded,
         folder_tree_subfolders,
+        made_folders,
         profiles_all_cameras,
         one_section,
         strip_centered,
@@ -2901,6 +2910,7 @@ fn merged(
     settings.strip_look = strip_look;
     settings.info_expanded = info_expanded;
     settings.folder_tree_subfolders = folder_tree_subfolders;
+    settings.made_folders = made_folders;
     settings.profiles_all_cameras = profiles_all_cameras;
     settings.shared.xmp_sidecars = xmp_sidecars;
     settings.shared.sidecars_in_folder = sidecars_in_folder;
@@ -3121,6 +3131,7 @@ pub(crate) struct Shown {
     /// The whole source is on view with the crop over it.
     pub(crate) cropping: bool,
     pub(crate) warn: render::Warn,
+    pub(crate) clipping: Option<scope::ClipEnd>,
     pub(crate) peaking: Option<[f32; 3]>,
     pub(crate) show_mask: Option<usize>,
     pub(crate) show_sharpen: bool,
@@ -3131,6 +3142,14 @@ pub(crate) struct Shown {
 impl Shown {
     /// As the main window has them, `target` the adjustment chosen.
     pub(crate) fn of(app: &App, target: Option<usize>) -> Self {
+        // What Alt shows during a drag, beside what the panel's own switches do.
+        let (clipping, alt_sharpen, alt_output_sharpen) = match app.get_alt_view() {
+            AltView::None => (None, false, false),
+            AltView::Highlights => (Some(scope::ClipEnd::Highlights), false, false),
+            AltView::Shadows => (Some(scope::ClipEnd::Shadows), false, false),
+            AltView::SharpenMask => (None, true, false),
+            AltView::OutputSharpenMask => (None, false, true),
+        };
         Self {
             blocks: app.get_actual_pixels(),
             cropping: app.get_crop_mode(),
@@ -3138,10 +3157,11 @@ impl Shown {
                 shadows: app.get_warn_shadows(),
                 highlights: app.get_warn_highlights(),
             },
+            clipping,
             peaking: peaking_of(app),
             show_mask: crate::panel::mask::shown_mask(app, target),
-            show_sharpen: app.get_show_sharpen_mask() && app.get_sharpen(),
-            show_output_sharpen: app.get_show_output_sharpen_mask()
+            show_sharpen: (app.get_show_sharpen_mask() || alt_sharpen) && app.get_sharpen(),
+            show_output_sharpen: (app.get_show_output_sharpen_mask() || alt_output_sharpen)
                 && app.get_output_sharpen_enabled(),
             canvas: canvas_of(app),
         }
@@ -3207,6 +3227,7 @@ pub(crate) fn view_of(edit: &Edit, d: Drawn, shown: Shown) -> View {
         white: d.white,
         locals: d.locals,
         warn: shown.warn,
+        clipping: shown.clipping,
         peaking: shown.peaking,
         show_mask: shown.show_mask,
         show_sharpen: shown.show_sharpen,
@@ -3392,6 +3413,8 @@ pub(crate) fn remember(app: &App) -> settings::Settings {
         filter_tabs_loupe: Vec::new(),
         // Written as the tree's switch is flipped.
         folder_tree_subfolders: false,
+        // Written as a folder is made from the tree, or found filled.
+        made_folders: Vec::new(),
         // Written as the profile list's switch is flipped.
         profiles_all_cameras: false,
         // Not the panel's either: the settings file is where it is set.
@@ -3468,6 +3491,7 @@ pub(crate) fn scripted_start(cli: &crate::Cli) -> bool {
         || cli.time_clarity.is_some()
         || cli.time_dehaze.is_some()
         || cli.time_texture.is_some()
+        || !cli.time_drag.is_empty()
         || cli.time_cull.is_some()
         || cli.time_select.is_some()
         || cli.time_scroll.is_some()

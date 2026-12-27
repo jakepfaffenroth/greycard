@@ -1289,7 +1289,7 @@ pub struct Inside {
 pub fn inside(found: &greycard_core::decode::CameraRating) -> Inside {
     let text = found.packet.as_deref().map(String::from_utf8_lossy);
     let doc = text.as_deref().and_then(|text| {
-        roxmltree::Document::parse(text.trim_end_matches(['\0', ' ', '\t', '\r', '\n'])).ok()
+        greycard_core::xml::parse(text.trim_end_matches(['\0', ' ', '\t', '\r', '\n'])).ok()
     });
     let packet = doc.as_ref().map(read_doc);
     let stars = packet
@@ -1336,8 +1336,31 @@ pub fn made_from(doc: &roxmltree::Document<'_>) -> Option<String> {
 /// default, as the `.gcd`'s does (§117): a label spelled a way this
 /// build does not know costs that field and nothing else.
 pub fn read(xml: &str) -> Result<Packet> {
-    let doc = roxmltree::Document::parse(xml).map_err(|e| Error::Xmp(e.to_string()))?;
+    let doc = greycard_core::xml::parse(xml).map_err(|e| Error::Xmp(e.to_string()))?;
     Ok(read_doc(&doc))
+}
+
+/// The title [`read`] finds in a packet already parsed, empty for none.
+/// None of its other fields is read: a packet's keywords are most of the
+/// work of it.
+pub fn title_of(doc: &roxmltree::Document<'_>) -> String {
+    let mut title = "";
+    for desc in descriptions(doc) {
+        for a in desc.attributes() {
+            if prop_of(a.namespace(), a.name()) == Some(Prop::Title) {
+                title = a.value();
+            }
+        }
+        for child in desc.children().filter(|n| n.is_element()) {
+            let tag = child.tag_name();
+            if prop_of(tag.namespace(), tag.name()) == Some(Prop::Title) {
+                title = default_text(&child);
+            }
+        }
+    }
+    let mut meta = Meta::default();
+    meta.set_title(title);
+    meta.title
 }
 
 /// The position a packet holds ([`exif::Position::from_xmp`]), each of the
@@ -1400,7 +1423,7 @@ fn said_position(xml: &str) -> std::result::Result<Option<exif::Position>, &'sta
         "GPSAltitude",
         "GPSAltitudeRef",
     ];
-    let doc = roxmltree::Document::parse(xml).map_err(|_| "an XMP that does not parse")?;
+    let doc = greycard_core::xml::parse(xml).map_err(|_| "an XMP that does not parse")?;
     let mut found: [Option<String>; 4] = Default::default();
     let mut take = |ns: Option<&str>, name: &str, value: Option<&str>| {
         if ns == Some(EXIF)
@@ -1616,13 +1639,42 @@ fn put(packet: &mut Packet, prop: Prop, value: &str, flag_is_ours: &mut bool) {
 pub(crate) fn descriptions<'a, 'input: 'a>(
     doc: &'a roxmltree::Document<'input>,
 ) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> {
-    let is_description = |n: &roxmltree::Node<'_, '_>| {
-        n.is_element()
-            && n.tag_name().namespace() == Some(RDF)
-            && n.tag_name().name() == "Description"
-    };
-    doc.descendants()
-        .filter(move |n| is_description(n) && !n.ancestors().skip(1).any(|a| is_description(&a)))
+    outermost(doc, is_description)
+}
+
+fn is_description(n: &roxmltree::Node<'_, '_>) -> bool {
+    n.is_element() && n.tag_name().namespace() == Some(RDF) && n.tag_name().name() == "Description"
+}
+
+/// The nodes `is` takes that are inside no other it takes, in the order
+/// of the text. Each node is asked about once at most: past one taken,
+/// the walk goes on after all it holds.
+fn outermost<'a, 'input: 'a>(
+    doc: &'a roxmltree::Document<'input>,
+    mut is: impl FnMut(&roxmltree::Node<'a, 'input>) -> bool,
+) -> impl Iterator<Item = roxmltree::Node<'a, 'input>> {
+    let mut walk = doc.descendants();
+    std::iter::from_fn(move || {
+        let taken = walk.find(|n| is(n))?;
+        // Itself first among them, already passed.
+        if let Some(last) = taken.descendants().len().checked_sub(2) {
+            walk.nth(last);
+        }
+        Some(taken)
+    })
+}
+
+/// [`descriptions`] against the plain sense of it, for the tests here and
+/// the presets': how many `text` has.
+#[cfg(test)]
+pub(crate) fn check_descriptions(text: &str) -> usize {
+    let doc = roxmltree::Document::parse(text).unwrap();
+    let plain: Vec<_> = doc
+        .descendants()
+        .filter(|n| is_description(n) && !n.ancestors().skip(1).any(|a| is_description(&a)))
+        .collect();
+    assert_eq!(descriptions(&doc).collect::<Vec<_>>(), plain, "{text}");
+    plain.len()
 }
 
 /// The `rdf:li` texts under a property, whichever container it uses.
@@ -1750,7 +1802,7 @@ fn write_had(
     had: Option<&Adopted>,
     label_was: Option<Label>,
 ) -> Result<String> {
-    let doc = roxmltree::Document::parse(xml).map_err(|e| Error::Xmp(e.to_string()))?;
+    let doc = greycard_core::xml::parse(xml).map_err(|e| Error::Xmp(e.to_string()))?;
     let descs: Vec<_> = descriptions(&doc).collect();
     let carries = |prop: Prop| {
         descs.iter().any(|d| {
@@ -2566,7 +2618,7 @@ fn culled_for(frame: &Path, short: PathBuf, others: &[PathBuf]) -> Option<Shared
     }
     let bytes = bytes_of(&short).ok()?;
     let text = String::from_utf8_lossy(&bytes);
-    let doc = roxmltree::Document::parse(&text).ok()?;
+    let doc = greycard_core::xml::parse(&text).ok()?;
     let extension = frame.extension().and_then(|x| x.to_str()).unwrap_or("");
     if !culled_only(&doc, extension) {
         return None;
@@ -2706,27 +2758,20 @@ pub fn shares_short_xmp(entry: &Path) -> bool {
 /// a raw (`crate::ours::marked_beside`), the raw's own work, even named
 /// as the camera's JPEG is. Names only, so the folder is read and
 /// nothing in it is stat'ed but a picture of the stem beside a raw,
-/// whose packet is read for the mark where it was written apart: one pass, one folded stem an entry, and the rule
-/// asked of the stem's few names.
+/// whose packet is read for the mark where it was written apart; and the
+/// folder is not read either where a pass has its listing in place
+/// (`greycard_core::kept::Names`).
 fn stem_sharers(frame: &Path) -> Option<Vec<PathBuf>> {
     let raw = greycard_core::decode::is_raw_path(frame);
-    let (Some(dir), Some(stem), Some(name)) =
-        (frame.parent(), frame.file_stem(), frame.file_name())
-    else {
+    let (Some(dir), Some(name)) = (frame.parent(), frame.file_name()) else {
         return Some(Vec::new());
     };
-    let stem = stem.to_string_lossy().to_lowercase();
     // The stem's pictures, the frame's own name among them.
-    let mut same: Vec<PathBuf> = greycard_core::kept::names_in(dir)
+    let mut same: Vec<PathBuf> = greycard_core::kept::same_stem_in(dir, name)
         .into_iter()
         .flatten()
         .map(PathBuf::from)
-        .filter(|entry| {
-            (entry.as_os_str() == name || shares_short_xmp(entry))
-                && entry
-                    .file_stem()
-                    .is_some_and(|s| s.to_string_lossy().to_lowercase() == stem)
-        })
+        .filter(|entry| entry.as_os_str() == name || shares_short_xmp(entry))
         .collect();
     if raw && !greycard_core::decode::owns_short_names(frame, &same) {
         return None;
@@ -3713,6 +3758,124 @@ mod tests {
         assert_eq!(meta.caption, "n");
         let written = write(xml, &meta, None).unwrap();
         assert_eq!(meta_of(&written), meta, "{written}");
+    }
+
+    /// The descriptions inside no other are the ones we take, in files
+    /// as programs write them and in trees of any shape.
+    #[test]
+    fn the_descriptions_taken_are_those_inside_no_other() {
+        for text in [DIGIKAM_GEOTAGGED, THEIRS, GEOTAGGED] {
+            assert!(check_descriptions(text) > 0);
+        }
+        let ours = fresh(&Meta::default(), None);
+        assert_eq!(check_descriptions(&ours), 1);
+        // The sidecars and presets the fuzz targets begin with.
+        let mut read = 0;
+        // Each path is whole, for tools/affected to find what we read.
+        for dir in [
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/xmp_meta"),
+            Path::new(env!("CARGO_MANIFEST_DIR")).join("../../fuzz/corpus/lightroom_xmp"),
+        ] {
+            for file in std::fs::read_dir(dir).unwrap() {
+                let bytes = std::fs::read(file.unwrap().path()).unwrap();
+                let text = String::from_utf8_lossy(&bytes);
+                if roxmltree::Document::parse(&text).is_ok() {
+                    check_descriptions(&text);
+                    read += 1;
+                }
+            }
+        }
+        assert!(read >= 15, "{read}");
+        let (mut seed, mut found) = (1u64, 0);
+        let mut next = |n: u64| {
+            seed = seed
+                .wrapping_mul(6364136223846793005)
+                .wrapping_add(1442695040888963407);
+            (seed >> 33) % n
+        };
+        for _ in 0..20_000 {
+            let mut text = format!("<r xmlns:rdf='{RDF}'>");
+            let mut open = Vec::new();
+            for _ in 0..next(24) {
+                match next(6) {
+                    0 | 1 => {
+                        let name = ["rdf:Description", "b", "Description"][next(3) as usize];
+                        text += &format!("<{name}>");
+                        open.push(name);
+                    }
+                    2 => text += "<rdf:Description/>",
+                    3 => text += "<b/>word<!-- c -->",
+                    _ => {
+                        if let Some(name) = open.pop() {
+                            text += &format!("</{name}>");
+                        }
+                    }
+                }
+            }
+            while let Some(name) = open.pop() {
+                text += &format!("</{name}>");
+            }
+            found += check_descriptions(&(text + "</r>"));
+        }
+        assert!(found > 20_000, "{found}");
+    }
+
+    /// A packet's title read alone is the one the whole read has.
+    #[test]
+    fn a_title_read_alone_is_the_whole_reads() {
+        let titled = |inside: &str| {
+            format!(
+                "<rdf:RDF xmlns:rdf='{RDF}' xmlns:dc='{DC}'>\
+                 <rdf:Description dc:title=' first '/>{inside}</rdf:RDF>"
+            )
+        };
+        let of = |inside: &str| format!("<rdf:Description>{inside}</rdf:Description>");
+        let alt = |items: &str| of(&format!("<dc:title><rdf:Alt>{items}</rdf:Alt></dc:title>"));
+        for (text, want) in [
+            (titled(""), "first"),
+            (titled(&of("<dc:title> two </dc:title>")), "two"),
+            (titled(&of("<dc:title/>")), ""),
+            (titled(&of("<b><dc:title>two</dc:title></b>")), "first"),
+            (
+                titled(&alt(
+                    "<rdf:li>a</rdf:li><rdf:li xml:lang='x-default'>b</rdf:li>",
+                )),
+                "b",
+            ),
+            (titled(&alt("<rdf:li>a</rdf:li><rdf:li>b</rdf:li>")), "a"),
+            (THEIRS.to_string(), &meta_of(THEIRS).title),
+            (fresh(&full(), None), "Low tide"),
+        ] {
+            let doc = greycard_core::xml::parse(&text).unwrap();
+            assert_eq!(title_of(&doc), want, "{text}");
+            assert_eq!(meta_of(&text).title, want, "{text}");
+        }
+    }
+
+    /// Finding the descriptions asks about each node once at most, however
+    /// the text nests.
+    #[test]
+    fn each_node_is_asked_about_once() {
+        let (open, shut) = ("<b>".repeat(300), "</b>".repeat(300));
+        let one = "<rdf:Description/>";
+        for (inside, taken) in [
+            (one.repeat(300), 300),
+            (
+                format!("<rdf:Description>{}</rdf:Description>", one.repeat(300)),
+                1,
+            ),
+        ] {
+            let text = format!("<r xmlns:rdf='{RDF}'>{open}{inside}{shut}</r>");
+            let doc = roxmltree::Document::parse(&text).unwrap();
+            let mut asked = 0;
+            let found = outermost(&doc, |n| {
+                asked += 1;
+                is_description(n)
+            })
+            .count();
+            assert_eq!(found, taken);
+            assert!(asked <= doc.descendants().len(), "{asked}");
+        }
     }
 
     #[test]

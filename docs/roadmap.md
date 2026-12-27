@@ -27,9 +27,6 @@ are in `docs/backlog.md`: an item moves here when we say yes to it.
 - [ ] The Highlights and Shadows guide at an edge (§1043) and the
       lens-shaped CA fit (§1039), both process 18, and the XMP kept at
       a save (§1038), tried by hand
-- [ ] A Fujifilm white balance shift counted in the camera match, but
-      for bodies measured to bake it in, the X-H2 first (issue 944)
-- [ ] The curve's dropper put down on leaving Curves (issue 938)
 
 
 ## Planned
@@ -129,6 +126,10 @@ What we mean to build, in no order within a theme.
       by a clean-room decoder from someone who has not read the DNG
       SDK's source, each fact's source written down; until then `.cube`
       is the way in (issue 334)
+- [ ] Fit this camera's look from a JPEG beside the raw (a maker's
+      desktop render such as X RAW Studio, Digital Photo Professional,
+      or NX Studio) as well as the embedded one, checked against an
+      embedded JPEG first (pixls 61420, 2026-12-20; issue 1059)
 
 ### Raw development: cameras, lenses, and image quality
 
@@ -536,9 +537,6 @@ What we mean to build, in no order within a theme.
       what a pass reaches); a light look at those folders on the
       launch pass or the network poll, a gone folder's rows marked
       missing
-- [ ] "Forget missing frames" on the Settings sheet, with how many and
-      the oldest's date, so the missing rows go without the CLI's
-      `--prune` (§160)
 - [ ] A token from a sidecar's load that its save requires: says
       whether the sidecar was read from disk or is a default (§640
       and §645 were this mistake), and lets a save see that the file
@@ -573,8 +571,6 @@ What we mean to build, in no order within a theme.
 - [ ] A rating or label changed on a JPEG or TIFF written into the XMP
       inside the file, when asked, for library tools that ignore
       sidecars (issue 768, PR 891)
-- [ ] New folder in the right-click menu of a folder in the tree,
-      making a subfolder on disk (issue 636, PR 931)
 - [ ] The window opened before the startup folder is read, and a
       sleeping drive waited for in the background with a banner
       (issue 565; the launch's look is bounded since issue 641)
@@ -582,7 +578,7 @@ What we mean to build, in no order within a theme.
       selection go, as Camera Raw's Alt+click and Lightroom's click on
       a chosen frame do (issue 110, 2026-11-09)
 - [ ] A color label of its own for each version of a frame, kept in
-      our sidecar, the frame's own still the XMP's (issue 431)
+      our sidecar, the frame's own still the XMP's (issues 431 and 1083)
 - [ ] A time zone set for a camera that records none, so its frames'
       capture time carries an offset, beside the capture time shift
       (issue 326)
@@ -632,6 +628,11 @@ What we mean to build, in no order within a theme.
 - [ ] Several export presets checked at once in the Export menu, in
       groups that check together, each written as its own set on the
       selection (discussion 774, PR 908)
+- [ ] A Subfolder made inside the Output folder, by a choice of where it
+      goes, Beside each original (the default) or In the Output folder;
+      choosing an Output folder then keeps the Subfolder (issue 1013,
+      taken by @Bokehlicious; with the folder kept per preset,
+      discussion 774)
 - [ ] The export's Folder row offers the frame's own folder again
       once a folder was chosen (issues 389, 343)
 
@@ -985,7 +986,7 @@ What we mean to build, in no order within a theme.
       toggle shows its difference at once under the wipe instead of
       after the whole chain runs again; two snapshots side by side
       asked for too (pixls, 2026-11-01; issue 107, 2026-11-09; issue
-      100, 2026-11-13; issue 339)
+      100, 2026-11-13; issues 339 and 1092)
 
 ## Waiting
 

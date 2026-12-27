@@ -6695,6 +6695,7 @@ fn random_look(rng: &mut Rng, p: f32, skip: u32) -> Look {
         midtones: wheel(rng),
         highlights: wheel(rng),
         balance: rng.slider(p, -1.0, 1.0, 0.0),
+        harmony: None,
     };
     if has("grading") {
         look.grading = grading;
@@ -8524,7 +8525,7 @@ fn parity_sweep(seed: u64, ks: &[u64], skip: u32, replay: bool) {
     let mut run = |case: &Case| -> Outcome {
         let edit = &case.edit;
         let global = Baked::global(edit, case.source).with_profile_tone(case.profile_tone.clone());
-        let stops = case.source.baseline(&edit.light) + edit.light.exposure;
+        let stops = case.source.baseline(&global.light) + global.light.exposure;
         let locals: Vec<Local> = edit
             .adjustments
             .iter()
@@ -9141,9 +9142,10 @@ fn case_fields(case: &Case, seen: &mut Moved) {
     seen.mark("adjustments", !adjustments.is_empty());
     for a in adjustments {
         let Adjustment {
-            // Neither reaches a pixel (`develop_key_by`).
+            // None reaches a pixel (`develop_key_by`).
             id: _,
             name: _,
+            quick_brush: _,
             enabled,
             mask,
             look,
@@ -9375,6 +9377,9 @@ fn case_fields(case: &Case, seen: &mut Moved) {
             midtones,
             highlights,
             balance,
+            // Links the wheels while they are edited; the draw never
+            // reads it.
+            harmony: _,
         } = grading;
         mark_off!(
             seen,
@@ -9859,6 +9864,74 @@ fn the_shadows_paint_is_for_black_and_not_a_color_out_of_gamut() {
             black && nearly && past && bright,
             "{curve:?}: black {black}, nearly {nearly}, just past {past}, bright {bright}"
         );
+    }
+}
+
+/// Verify that `View::clipping` matches the CPU reference (`Clipping::view`)
+/// across all 27 channel combinations, overrides warnings and focus peaking,
+/// and treats out-of-bounds frame pixels as unclipped.
+#[test]
+fn an_ends_clipping_shows_in_the_pictures_place() {
+    let Some((device, queue)) = device("an_ends_clipping_shows_in_the_pictures_place") else {
+        return;
+    };
+    // 27 patches of 16 px covering every combination of {0, mid, clipped} per channel.
+    let (w, h) = (27 * 16usize, 32usize);
+    let step = |n: usize| [0.0, 0.2, 40.0][n % 3];
+    let mut data = Vec::with_capacity(w * h * 3);
+    for _ in 0..h {
+        for x in 0..w {
+            let i = x / 16;
+            data.extend_from_slice(&[step(i), step(i / 3), step(i / 9)]);
+        }
+    }
+    let mut renderer = Renderer::new(&device, &queue);
+    renderer.upload(&Halves::from_image(
+        &WorkingImage::from_data(w, h, data).unwrap(),
+        None,
+    ));
+    let mut shot = |v: &View| {
+        let t = renderer.render(w as u32, h as u32, v).0;
+        renderer.read_back(&t).unwrap()
+    };
+    let mut view = View::blank();
+    view.center = (w as f32 / 2.0, h as f32 / 2.0);
+    view.plane = (w as f32, h as f32);
+    view.frame_size = (w as f32, h as f32);
+    let bare = shot(&view);
+    for end in [ClipEnd::Highlights, ClipEnd::Shadows] {
+        let mut seen = std::collections::HashSet::new();
+        view.clipping = Some(end);
+        for busy in [false, true] {
+            view.warn = Warn {
+                shadows: busy,
+                highlights: busy,
+            };
+            view.peaking = busy.then_some([1.0, 0.0, 1.0]);
+            let shown = shot(&view);
+            for (at, (p, b)) in shown.pixels().zip(bare.pixels()).enumerate() {
+                let c = [b[0], b[1], b[2]].map(|v| f32::from(v) / 255.0);
+                let want = scope::Clipping::view(c, end);
+                assert_eq!([p[0], p[1], p[2]], want, "{end:?} at {at} of {:?}", b.0);
+                seen.insert(want);
+            }
+        }
+        assert!(
+            seen.contains(&[0; 3]) && seen.contains(&[0xff; 3]),
+            "{end:?}"
+        );
+        assert!(
+            seen.len() > 2,
+            "{end:?}: expected single-channel colors too, got {seen:?}"
+        );
+        // Out-of-bounds pixels past the picture's left edge must read as unclipped.
+        let mut past = view.clone();
+        past.empty_black = true;
+        past.frame_origin = (-64.0, 0.0);
+        let shown = shot(&past);
+        let nothing = scope::Clipping::view([0.5; 3], end);
+        let p = shown.get_pixel(8, 8);
+        assert_eq!([p[0], p[1], p[2]], nothing, "{end:?} past the edge");
     }
 }
 

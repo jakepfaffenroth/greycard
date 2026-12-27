@@ -326,6 +326,47 @@ fn a_picture_decoded_whole_is_counted_at_what_it_holds() {
     }
 }
 
+/// A thumbnail and a preview are judged by what they hold and not by what
+/// an open does: made where the memory is a quarter over that and an
+/// open is refused, and refused where it is under.
+#[test]
+fn a_small_picture_is_judged_by_what_it_holds() {
+    use greycard_core::decode::set_physical_memory;
+    /// The memory the core takes the machine to have until told.
+    const UNTOLD: u64 = 16 << 30;
+    let _alone = alone();
+    let (w, h) = (2000u32, 1500u32);
+    let dir = greycard_core::testing::Scratch::new("decode-gate-small");
+    let pictures = [
+        ("rgb8.jpg", image::DynamicImage::new_rgb8(w, h)),
+        ("rgb8.png", image::DynamicImage::new_rgb8(w, h)),
+        ("rgb16.png", image::DynamicImage::new_rgb16(w, h)),
+        ("rgb16.tif", image::DynamicImage::new_rgb16(w, h)),
+    ];
+    for (name, picture) in pictures {
+        let path = dir.path().join(name);
+        picture.save(&path).expect("saved");
+        drop(picture);
+        let thumbnail = || greycard_engine::worker::thumbnail(&path, THUMB_WIDTH).map(drop);
+        let preview = || greycard_engine::camera::camera_picture_at_least(&path, w).map(drop);
+        let makers: [&dyn Fn() -> anyhow::Result<()>; 2] = [&thumbnail, &preview];
+        for make in makers {
+            let (made, held) = peak_of(make);
+            made.expect("made");
+            let held = held as u64;
+            set_physical_memory(2 * (held + held / 4 + SLACK));
+            let ample = make();
+            let opened = greycard_core::picture::decode_picture_path(&path);
+            set_physical_memory(2 * (held - SLACK));
+            let short = make();
+            set_physical_memory(UNTOLD);
+            ample.unwrap_or_else(|e| panic!("{name}: {held} bytes held, refused: {e}"));
+            assert!(opened.is_err(), "{name}: an open holds more");
+            assert!(short.is_err(), "{name}: {held} bytes held, counted less");
+        }
+    }
+}
+
 /// A JPEG XL is counted at what its decoder may hold beside the picture,
 /// by its samples, and by what the file is and not its name.
 #[test]

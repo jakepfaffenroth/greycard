@@ -459,6 +459,65 @@ mod tests {
         );
     }
 
+    /// With the Light section off its Exposure is no part of the picture,
+    /// so a refined range mask reads the picture without it: the export is
+    /// the one with the slider at zero.
+    #[test]
+    fn an_exposure_switched_off_moves_no_refined_mask() {
+        let image = two_sides();
+        let guide = guide_plane(&image).with_picture(Some(Arc::new(mask_picture(&image))));
+        let mut look = Look::default();
+        look.light.exposure = 1.0;
+        let mut edit = Edit::default();
+        edit.adjustments.push(Adjustment {
+            id: 1,
+            mask: Mask {
+                components: vec![Component {
+                    shape: Shape::Luminance {
+                        low: 0.6,
+                        high: 1.0,
+                        low_feather: 0.3,
+                        high_feather: 0.0,
+                    },
+                    ..Default::default()
+                }],
+                refine: 0.5,
+                ..Default::default()
+            },
+            look,
+            ..Default::default()
+        });
+        let settings = Settings {
+            format: Format::Tiff,
+            ..Settings::default()
+        };
+        let pixels = |enabled: bool, exposure: f32| {
+            let mut edit = edit.clone();
+            edit.light.enabled = enabled;
+            edit.light.exposure = exposure;
+            let r = render(
+                &image,
+                &edit,
+                &NoStores,
+                (600, 400),
+                &settings,
+                &Default::default(),
+                f32::INFINITY,
+                Some(&guide),
+                Source::SCENE,
+                None,
+                None,
+            );
+            let Pixels::Sixteen(p) = r.pixels else {
+                unreachable!()
+            };
+            p
+        };
+        let plain = pixels(false, 0.0);
+        assert!(plain != pixels(true, 3.0), "an exposure that acts");
+        assert!(plain == pixels(false, 3.0), "one switched off");
+    }
+
     /// The finish reads a refined mask in place of its shapes: its
     /// invert and its range shapes are in the raster, not read again.
     #[test]

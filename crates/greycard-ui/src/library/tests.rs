@@ -1597,20 +1597,19 @@ fn a_moved_frame_that_never_reads_is_let_go_of() {
 }
 
 /// The indexer's pass over a folder of raws, and the thumbnail and
-/// the local preview the pool makes of each, map no raw: they walk
-/// shares, and a mapped raw whose volume drops while the machine
-/// sleeps is a SIGBUS nothing catches. The test DNGs carry no
+/// the local preview the pool makes of each, read each raw in
+/// its turn. The test DNGs carry no
 /// preview, so the thumbnail is the quick develop, read whole; it
 /// decodes, and stops at the color matrix the DNGs do not carry.
 #[test]
-fn the_indexers_pass_and_the_thumbnails_map_no_raw() {
+fn the_indexers_pass_and_the_thumbnails_read_raws_in_turn() {
     let dir = scratch("unmapped");
     let shoot = dir.join("shoot");
     std::fs::create_dir_all(&shoot).unwrap();
     let (a, b) = (shoot.join("a.dng"), shoot.join("b.DNG"));
     write_mosaic_dng(&a, "RGGB");
     write_mosaic_dng(&b, "RGGB");
-    greycard_core::decode::watch_maps_under(&shoot);
+    greycard_core::decode::watch_direct_reads_under(&shoot);
     let db = dir.join("data").join("library.sqlite");
     let (tx, rx) = std::sync::mpsc::channel();
     let indexer = Indexer::start(db.clone(), move |told| {
@@ -1637,7 +1636,11 @@ fn the_indexers_pass_and_the_thumbnails_map_no_raw() {
         assert!(e.contains("calibration"), "{e}");
         assert!(crate::cull::camera_picture(p).is_err(), "no preview in it");
     }
-    assert_eq!(greycard_core::decode::maps_under(&shoot), 0, "raws mapped");
+    assert_eq!(
+        greycard_core::decode::direct_reads_under(&shoot),
+        0,
+        "raws read out of turn"
+    );
     crate::testing::remove_dir_retry(&dir);
 }
 
