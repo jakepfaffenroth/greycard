@@ -673,6 +673,84 @@ fn a_background_pass_held_waits_and_runs_when_let_go() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// A root's first walk does not say how far it is; the next launch's
+/// does, of the files the index holds, and begins at the folder the last
+/// one had reached when a quit cut it short.
+#[test]
+fn a_root_walked_again_says_how_far_and_begins_where_a_quit_left_it() {
+    let dir = scratch("root-progress");
+    let root = dir.join("root");
+    for (i, d) in ["a", "b", "c"].iter().enumerate() {
+        std::fs::create_dir_all(root.join(d)).unwrap();
+        write_frame(&root.join(d).join("x.tif"), &R6, i as u16);
+    }
+    let root = dunce::canonicalize(&root).unwrap();
+    let db = dir.join("data").join("library.sqlite");
+    let launch = || {
+        let (tx, rx) = mpsc::channel();
+        let looked = Arc::new(Mutex::new(Vec::new()));
+        let seen = looked.clone();
+        let indexer = Indexer::start_with(
+            db.clone(),
+            move |told| {
+                let _ = tx.send(told);
+            },
+            Guard {
+                each_file: Some(Arc::new(move |file: &Path| {
+                    seen.lock().unwrap().push(file.to_path_buf());
+                })),
+                ..Guard::default()
+            },
+        )
+        .expect("the indexer starts");
+        indexer.roots(vec![root.clone()]);
+        let mut said = Vec::new();
+        loop {
+            match rx.recv_timeout(Duration::from_secs(20)).unwrap() {
+                Told::RootProgress { root, done, total } => said.push((root, done, total)),
+                Told::Background { error, .. } => {
+                    assert_eq!(error, None);
+                    break;
+                }
+                _ => {}
+            }
+        }
+        indexer.stop(Duration::from_secs(20));
+        let looked = std::mem::take(&mut *looked.lock().unwrap());
+        (said, looked)
+    };
+    let of =
+        |d: &[&str]| -> Vec<PathBuf> { d.iter().map(|d| root.join(d).join("x.tif")).collect() };
+    assert_eq!(launch(), (vec![], of(&["a", "b", "c"])), "a first walk");
+    let again = vec![(root.clone(), 0, 3)];
+    assert_eq!(launch(), (again.clone(), of(&["a", "b", "c"])));
+    // As a walk that had reached `b` leaves it.
+    #[cfg(unix)]
+    {
+        let hex = |p: &Path| -> String {
+            p.as_os_str()
+                .as_encoded_bytes()
+                .iter()
+                .map(|b| format!("{b:02x}"))
+                .collect()
+        };
+        let conn = rusqlite::Connection::open(&db).unwrap();
+        conn.execute(
+            "INSERT INTO meta (name, value) VALUES (?, ?)",
+            [format!("walk_place {}", hex(&root)), hex(&root.join("b"))],
+        )
+        .unwrap();
+        drop(conn);
+        assert_eq!(launch(), (again.clone(), of(&["b", "c", "a"])));
+        assert_eq!(
+            launch(),
+            (again, of(&["a", "b", "c"])),
+            "done, from its top"
+        );
+    }
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// A panic on the indexer's thread is said to the window as a
 /// failure, not left as a pass that never ends.
 #[test]

@@ -37,7 +37,7 @@ use greycard_edit::retouch::{Patch, Retouch};
 use greycard_edit::{DetailWants, WhiteShift};
 use greycard_gpu::wgpu;
 use greycard_render::detail::DetailPlanes;
-use greycard_render::finish::{Guide, Source, guide_plane};
+use greycard_render::finish::{BeforeFilm, Guide, Source, guide_plane};
 
 use crate::highlight_fill::{Filled, KeptFill, StandIn};
 use crate::stages::{Delta, Facts, Fills, Keep, Masks, Purpose, Stage, Step, Steps, Tap, quarters};
@@ -3824,10 +3824,11 @@ fn cpu_op(
                 Some(_) => None,
             };
             let stage = quick.as_ref().unwrap_or(stage);
+            let before = BeforeFilm::of(&image, st.meta.source);
             match crate::film::apply(image, stage, &give_way).map_err(failed)? {
                 crate::film::Applied::Printed(print, read) => {
                     // The regions stay the scene's, placed on the print.
-                    place_on_print(st, &print, stage);
+                    place_on_print(st, &print, stage, before);
                     st.buf = Buf::Working(Arc::new(print));
                     st.meta.source = Source::Film(read);
                 }
@@ -3851,14 +3852,21 @@ fn cpu_op(
 }
 
 /// The regions' plane under `stage`'s `print`, whose cells place a
-/// pixel in them ([`greycard_render::finish::Guide::over`]).
-fn place_on_print(st: &mut Carried, print: &WorkingImage, stage: &crate::film::FilmStage) {
+/// pixel in them ([`greycard_render::finish::Guide::over`]), and beside
+/// it the scene printed, which Auto reads.
+fn place_on_print(
+    st: &mut Carried,
+    print: &WorkingImage,
+    stage: &crate::film::FilmStage,
+    before: BeforeFilm,
+) {
     let full = (st.meta.full.0 as usize, st.meta.full.1 as usize);
     st.taps.guide = st.taps.guide.take().map(|g| {
-        Arc::new(match stage.reduced_by {
+        let over = match stage.reduced_by {
             1 => g.over(print),
             k => g.over_reduced(print, k as usize, full),
-        })
+        };
+        Arc::new(over.with_before_film(before))
     });
 }
 
@@ -4147,10 +4155,11 @@ fn device_run(
             };
             let give_way = || hold.give_way_inside(asked);
             let mut let_go = |need, free| models.let_go_for_op(need, free);
+            let before = BeforeFilm::of(input, st.meta.source);
             match crate::film::apply_on_device(ctx, input, stage, &give_way, &mut let_go)? {
                 crate::film::Applied::Printed(print, read) => {
                     // The regions stay the scene's, placed on the print.
-                    place_on_print(st, &print, stage);
+                    place_on_print(st, &print, stage, before);
                     st.buf = Buf::Working(Arc::new(print));
                     st.meta.source = Source::Film(read);
                 }
@@ -6511,7 +6520,14 @@ mod tests {
         let guide = before.taps.guide.clone().expect("a guide plane");
         // Placed on the print, whose own cells they are read among.
         let printed = after.taps.guide.clone().expect("a guide plane");
-        assert_eq!(*printed, guide.over(&picture(&after)));
+        // Beside them the scene printed, which Auto reads: it aims at it,
+        // not at the print of it.
+        let scene = BeforeFilm::of(&picture(&before), before.meta.source);
+        assert_eq!(
+            *printed,
+            guide.over(&picture(&after)).with_before_film(scene)
+        );
+        assert!(guide.before_film.is_none(), "no film, nothing before it");
         assert_eq!((&printed.data, printed.range), (&guide.data, guide.range));
         assert_ne!(printed.cells, guide.cells);
 

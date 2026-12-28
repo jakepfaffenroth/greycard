@@ -432,6 +432,12 @@ pub struct FillReport {
     pub engines: Vec<(u64, crate::ai::Engine)>,
     /// Patches left as they were, and why: the model could not run.
     pub failed: Vec<(String, String)>,
+    /// Of those, the ones refused for the system's memory before the
+    /// model ran ([`crate::ai::NoFill::Memory`]).
+    pub no_memory: Vec<String>,
+    /// Of those, the ones whose making was cut short, greycard having
+    /// ended in it ([`crate::ai::NoFill::CutShort`]).
+    pub cut_short: Vec<String>,
     /// Of those, the ones no try again can help on this machine: no
     /// ONNX Runtime and none to fetch, a card whose whole memory is
     /// under the remove's need, or one whose shaders take no 16-bit

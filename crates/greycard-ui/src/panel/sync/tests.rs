@@ -675,6 +675,36 @@ fn a_body_fits_by_its_other_name_whichever_make_names_it() {
     }
 }
 
+/// A body whose EXIF model is not the name we give it: the open frame
+/// and a probe both fit a profile under either name, and not the
+/// first model's.
+#[test]
+fn a_body_fits_by_its_exif_name_and_its_own() {
+    use greycard_core::decode::rawler_backend::other_names;
+    for (makes, uniques, first) in [
+        (
+            [("Panasonic", "DC-G9 II"), ("Panasonic", "DC-G9M2")],
+            ["Panasonic DC-G9M2", "Panasonic DC-G9 II"],
+            "Panasonic DC-G9",
+        ),
+        (
+            [("Nikon", "Z 50 II"), ("NIKON CORPORATION", "NIKON Z50_2")],
+            ["Nikon Z50_2", "Nikon Z 50 II"],
+            "Nikon Z 50",
+        ),
+    ] {
+        for (make, model) in makes {
+            let mut probe = body(make, model, 100);
+            probe.other_names = other_names(make, model);
+            let fits = |unique| entry("p", Some(unique)).fits(probed_body(&probe));
+            for unique in uniques {
+                assert!(fits(unique), "{unique} on {make} {model}");
+            }
+            assert!(!fits(first), "{first} on {make} {model}");
+        }
+    }
+}
+
 /// A Canon DCP synced over a Canon frame and a Fuji frame lands
 /// on the Canon alone, and the Fuji takes everything else; a
 /// frame still waiting on its ISO's learned blend is given it

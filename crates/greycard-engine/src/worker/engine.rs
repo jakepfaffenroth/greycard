@@ -79,9 +79,14 @@ pub(super) fn left_out_words(
         ));
     }
     for (name, why) in &fills.failed {
-        out.push(format!(
-            "fill {name}: the fill model failed ({why}); left as it was"
-        ));
+        // Neither is a failure of the model's: the reason says it whole.
+        out.push(
+            if fills.no_memory.contains(name) || fills.cut_short.contains(name) {
+                format!("fill {name}: {why}; left as it was")
+            } else {
+                format!("fill {name}: the fill model failed ({why}); left as it was")
+            },
+        );
     }
     // The window's develop: an export says its own, naming the stages.
     if let DepthReport::Missing(why) = &fills.depth {
@@ -307,7 +312,7 @@ pub(super) fn run(
     // meanwhile; dropped first as the worker goes, its last frame
     // written and said.
     let mut writer = super::writer::Writer::default();
-    loop {
+    'jobs: loop {
         let mut device = None;
         let mut built = None;
         // A lost device, found by the ops (a wait that failed, an op's
@@ -511,6 +516,13 @@ pub(super) fn run(
                     },
                     Err(wait) => wait,
                 };
+                // A loss told while we waited here is taken up before the
+                // develop, not after: planned with the lost device, a
+                // switch of the denoiser off would start from the pair
+                // the device made, and keep it.
+                if q.develop.is_some() && q.gpu_lost.is_some() && !gpu_gone {
+                    continue 'jobs;
+                }
                 if let Some(job) = q.develop.take() {
                     break job;
                 }
