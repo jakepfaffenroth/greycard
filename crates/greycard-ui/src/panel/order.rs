@@ -419,6 +419,10 @@ pub(crate) fn install(app: &App) {
         if from < 0 || slot < 0 || next < 0 {
             return;
         }
+        // One of the prototype's areas (`panel::both_sides`), when it is on.
+        if crate::panel::both_sides::moved(&view, from as usize, slot as usize) {
+            return;
+        }
         if view == "custom" {
             // A custom tab's own order (`panel::panels`); its model
             // holds only its sections, so `next` is `from + 1`.
