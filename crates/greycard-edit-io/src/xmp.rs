@@ -3336,20 +3336,18 @@ fn paths_caught_up(bytes: &[u8], sidecar: &mut greycard_edit::Sidecar) -> bool {
 /// The credit a packet an earlier build took carries, put on a frame
 /// whose own was never set; true when it moved: as
 /// [`place_caught_up`]'s location, and for the same. Asked once a mark
-/// ([`Adopted::credit`]), and parsed only when the bytes name one of its
+/// ([`Adopted::credit`]), and parsed only when the text names one of its
 /// properties.
 fn credit_caught_up(bytes: &[u8], sidecar: &mut greycard_edit::Sidecar) -> bool {
     if !sidecar.meta.credit.is_empty() || !sidecar.meta_at.credit.is_unset() {
         return false;
     }
-    let named = |p: &Prop| {
-        let name = format!(":{}", p.name());
-        bytes.windows(name.len()).any(|w| w == name.as_bytes())
-    };
+    let text = text_of(bytes);
+    let named = |p: &Prop| text.contains(&format!(":{}", p.name()));
     if !Prop::CREDIT.iter().any(named) {
         return false;
     }
-    let Ok(packet) = read(&String::from_utf8_lossy(bytes)) else {
+    let Ok(packet) = read(&text) else {
         return false;
     };
     packet.credit_over(&mut sidecar.meta.credit);
@@ -8513,6 +8511,36 @@ mod tests {
         assert_eq!(s.meta.keywords, ["Åre"]);
         assert_eq!(s.meta.caption, "Mine \u{fffd}");
         assert!(!adopt(&raw, &mut s, || None).moved(), "once");
+    }
+
+    /// The credit of an XMP in another encoding that a build with no
+    /// credit took comes in with its letters.
+    #[test]
+    fn a_credit_under_an_old_mark_keeps_its_letters() {
+        let mut meta = Meta::default();
+        meta.credit.set_creator(vec!["Åsa Nykänen".into()]);
+        meta.credit.copyright = "© Åsa Nykänen".into();
+        meta.credit.usage_terms = "Får ej användas".into();
+        for (i, bytes) in in_other_encodings(&fresh(&meta, None))
+            .into_iter()
+            .enumerate()
+        {
+            let dir = greycard_core::testing::Scratch::new(&format!("xmp-encoding-credit-{i}"));
+            let raw = dir.join("IMG.CR3");
+            std::fs::write(&raw, b"not a raw").unwrap();
+            let path = long_path(&raw);
+            std::fs::write(&path, &bytes).unwrap();
+            let mut s = greycard_edit::Sidecar {
+                xmp: Some(Adopted {
+                    credit: false,
+                    ..Adopted::of(&path, &bytes)
+                }),
+                ..Default::default()
+            };
+            assert!(adopt(&raw, &mut s, || None).moved(), "{i}");
+            assert_eq!(s.meta.credit, meta.credit, "{i}");
+            assert!(!adopt(&raw, &mut s, || None).moved(), "{i}: once");
+        }
     }
 
     /// A raw and its JPEG with one `IMG.xmp` between them, a culling
