@@ -4547,7 +4547,7 @@ pub(crate) fn scope_landed(
 /// `thumb_turns` without the state, for a frame with the state's
 /// fields borrowed apart.
 pub(crate) fn thumb_turns_of(
-    sidecars: &[Sidecar],
+    sidecars: &crate::sidecar_list::Sidecars,
     from_row: &[crate::rows::FromRow],
     cells: &[crate::versions::Cell],
     c: usize,
@@ -4594,7 +4594,7 @@ pub(crate) struct Named {
 /// The name of the version cell `c` is, none for the file's own, with
 /// the state's fields borrowed apart.
 pub(crate) fn version_name_of(
-    sidecars: &[Sidecar],
+    sidecars: &crate::sidecar_list::Sidecars,
     cells: &[crate::versions::Cell],
     c: usize,
 ) -> Option<String> {
@@ -5177,8 +5177,8 @@ pub(crate) fn unreject(st: &mut State, i: usize) {
             // keywords over it.
             let shape = |turn| crate::panel::browser::header_shape(&path, turn);
             sidecar.settle_shape(shape);
-            // Mapped, as the shape is: this is the window's thread, and
-            // `orientation_path` can fall back to reading a raw whole.
+            // At once, as the shape is: this is the window's thread, and
+            // `orientation_path` waits its turn.
             let camera = || {
                 greycard_core::decode::stance_path(&path)
                     .inspect_err(|e| tracing::warn!("{}: orientation: {e}", file_name(&path)))
