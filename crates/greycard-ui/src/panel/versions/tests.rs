@@ -518,7 +518,7 @@ fn a_roots_view_lists_versions_from_the_index() {
         st.views.index_reader = Some(greycard_library::Library::open_read_only(&db).unwrap());
         st.window.write_sidecars = true;
         st.views.library.roots.add(&root).unwrap();
-        crate::roots::recount(&mut st);
+        crate::roots::recount(&mut st, &app);
     }
     crate::roots::open_view(
         &state,
@@ -598,7 +598,7 @@ fn indexed_shoot(what: &str) -> Indexed {
         st.views.index_reader = Some(greycard_library::Library::open_read_only(&db).unwrap());
         st.window.write_sidecars = true;
         st.views.library.roots.add(&root).unwrap();
-        crate::roots::recount(&mut st);
+        crate::roots::recount(&mut st, &app);
     }
     crate::roots::open_view(
         &state,
@@ -2121,7 +2121,7 @@ fn a_new_list_ends_a_versions_compare() {
     let files: Vec<PathBuf> = (0..5)
         .map(|i| PathBuf::from(format!("/other/B_{i}.CR3")))
         .collect();
-    let held = files
+    let held: Vec<_> = files
         .iter()
         .map(|f| crate::rows::from_disk(f, None, &Default::default()))
         .collect();
