@@ -92,6 +92,10 @@ makes `Projects/2027/Japan`. A field filled with `Projects/` put the
 set's path where only the new name belongs. A name that won't do is said
 on the sheet, which stays up.
 
+A right-clicked row, a set's or a collection's, stays lit while its menu is
+up. That says whose menu it is without the set's path at the top of the
+menu, which a long path would widen.
+
 The set a collection is made, renamed, or dragged into is opened, so what
 was just done is in sight. The open sets follow a rename and a delete. An
 empty set has no triangle.

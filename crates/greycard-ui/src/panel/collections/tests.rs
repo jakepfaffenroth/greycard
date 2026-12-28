@@ -2717,6 +2717,71 @@ fn the_set_menu_makes_renames_and_deletes_sets() {
     teardown(s);
 }
 
+/// The row whose menu is up stays lit with the pointer off it, a set's
+/// and a collection's: it alone says whose the menu is.
+#[test]
+fn the_row_whose_menu_is_up_stays_lit() {
+    use crate::testing::{click_with, press, settle};
+    use slint::platform::{Key, PointerEventButton, WindowEvent};
+    crate::testing::drawing_backend();
+    let s = setup("menu-row-lit");
+    let app = &s.app;
+    let cover = made_empty(&s, "Cover");
+    let prints = made_empty(&s, "Prints");
+    s.state.borrow_mut().views.collections.new_set("Clients");
+    show(&s.state.borrow(), app);
+    let rows = ["set:Clients", &cover, &prints];
+    // Each row's ground, drawn, read near its left end, clear of a menu
+    // opened at its middle.
+    let grounds = || {
+        for _ in 0..3 {
+            i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(300));
+            settle(app);
+        }
+        let shot = app.window().take_snapshot().expect("a drawing backend");
+        let scale = app.window().scale_factor();
+        rows.map(|key| {
+            let (at, size) = crate::testing::by_key(app, "CollectionsSection::collection-row", key);
+            let x = ((at.x + 6.0) * scale) as u32;
+            let y = ((at.y + size.height - 3.0) * scale) as u32;
+            shot.as_slice()[(y * shot.width() + x) as usize]
+        })
+    };
+    let away = || {
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(900.0, 600.0),
+        });
+    };
+    away();
+    let plain = grounds();
+    assert!(plain.iter().all(|p| *p == plain[0]), "{plain:?}");
+    for (i, key) in rows.iter().enumerate() {
+        let (x, y) = middle_of(app, key);
+        click_with(app, PointerEventButton::Right, x, y);
+        settle(app);
+        away();
+        assert_eq!(crate::panel::side_buttons::popups(app), 1);
+        let now = grounds();
+        for (j, (was, is)) in plain.iter().zip(&now).enumerate() {
+            assert_eq!(was != is, i == j, "row {j} with row {i}'s menu up");
+        }
+        if i == 0 {
+            // Nothing in the menu names the set.
+            let titles: Vec<String> = crate::testing::menu_entries(app)
+                .iter()
+                .filter_map(|e| e.accessible_label().map(|l| l.to_string()))
+                .collect();
+            assert!(!titles.iter().any(|t| t == "Clients"), "{titles:?}");
+        }
+        press(app, Key::Escape);
+        settle(app);
+        away();
+        assert_eq!(crate::panel::side_buttons::popups(app), 0);
+        assert_eq!(grounds(), plain, "none lit once it is shut");
+    }
+    teardown(s);
+}
+
 /// A name typed in a set's sheet is inside that set, slashes and all.
 #[test]
 fn a_path_typed_in_a_set_s_sheet_nests_inside_it() {

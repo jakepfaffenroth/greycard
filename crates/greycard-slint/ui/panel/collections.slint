@@ -27,6 +27,8 @@ component CollectionRow inherits Rectangle {
     pure callback menu-shown() -> bool;
     /// Lit as where a collection dragged now would go.
     in property <bool> target;
+    /// Lit as the row whose menu is up: the pointer is in the menu.
+    in property <bool> asked;
     /// A collection's row held and moved a few pixels, then where the
     /// pointer is in the window as it moves and as it is let go.
     callback drag-started();
@@ -53,7 +55,7 @@ component CollectionRow inherits Rectangle {
     border-width: root.target ? 1px : 0px;
     border-color: Theme.accent-text;
     background: root.target ? Theme.accent.with-alpha(0.22)
-        : root.chip.on ? Theme.selection : (ta.has-hover ? Theme.hover : transparent);
+        : root.chip.on ? Theme.selection : (ta.has-hover || root.asked ? Theme.hover : transparent);
     opacity: root.dragged ? 0.5 : 1;
     accessible-role: button;
     accessible-label: root.line.is-set ? root.line.path
@@ -156,7 +158,7 @@ component CollectionRow inherits Rectangle {
         }
         Text {
             text: root.chip.name;
-            color: root.chip.on || ta.has-hover ? Theme.text : Theme.text-secondary;
+            color: root.chip.on || ta.has-hover || root.asked ? Theme.text : Theme.text-secondary;
             font-size: Theme.font-xs;
             font-weight: root.chip.on ? Theme.weight-medium : Theme.weight-regular;
             vertical-alignment: center;
@@ -295,16 +297,11 @@ export component CollectionsSection inherits Section {
                 activated => { root.delete(root.menu-id); root.menu-done(); }
             }
         }
-        // A set's own menu, as the folders' tree has one for its rows.
+        // A set's own menu. Its row stays lit while it is up, which
+        // says whose it is.
         set-menu := PopMenu {
             width: 0px;
             height: 0px;
-            // The path, grayed: what tells two sets named alike apart.
-            PopItem {
-                text: root.menu-set;
-                enabled: false;
-            }
-            PopLine { }
             PopItem {
                 // A collection set's menu: a new collection made inside it
                 text: @tr("New collection...");
@@ -401,6 +398,8 @@ export component CollectionsSection inherits Section {
                         line: l;
                         ctrl-click-menu: root.ctrl-click-menu;
                         target: root.drop-ok && l.is-set && l.path == root.drop-set;
+                        asked: l.is-set ? set-menu.shown && l.path == root.menu-set
+                            : menu.shown && l.chip.id == root.menu-id;
                         menu-shown => { return root.menu-shown(); }
                         clicked => {
                             if (l.is-set) { root.set-toggled(l.path); } else { root.picked(l.chip.id); }
