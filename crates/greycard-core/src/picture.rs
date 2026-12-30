@@ -15,7 +15,8 @@
 //!
 //! A profile with lookup tables rather than a matrix (a printer's, a
 //! camera's) is not read; the samples are taken as sRGB and the
-//! picture says so in its [`Picture::space`].
+//! picture says so in its [`Picture::space`]. A grey profile is a curve
+//! alone, and it is read.
 //!
 //! A HEIF (an iPhone's HEIC) is a picture too where the system can
 //! decode it, since HEVC is patent-encumbered and nothing of ours may
@@ -152,6 +153,23 @@ pub fn heif_readable() -> bool {
         libheif::status().is_ok()
     }
 }
+
+/// How a picture file's samples are read that no raw's are, for the
+/// keys of whatever is kept of a frame [`is_picture_path`]: raise it
+/// when that changes, and the pictures, fills, and mask bases kept of
+/// every picture file are made again, those of every raw found again as
+/// they were, as with [`crate::decode::DNG_DECODE`]. Every picture file,
+/// though only one with a grey profile reads otherwise: the profile is
+/// in the file, not its name.
+/// 1: a grey profile's curve read, 2026-12-28; and a Panasonic's or an
+/// Olympus's lens read from its maker note, which an edit that corrects
+/// by the lens now matches, 2026-12-29, unreleased between the two, so
+/// one version.
+pub const PICTURE_DECODE: &str = "picture-decode-1";
+
+/// What [`PICTURE_DECODE`] was called at each earlier version, 1 first:
+/// the names of the fills kept under them, for their removal.
+pub const EARLIER_PICTURE_DECODES: &[&str] = &[];
 
 /// Whether a path's extension is one of a picture's, a HEIF's only
 /// where one is read ([`heif_readable`]).
@@ -1639,25 +1657,35 @@ fn tiff_icc(bytes: &[u8]) -> Option<Vec<u8>> {
 
 /// The transform the samples of a file with this embedded profile go
 /// through, and what that says of their space: the profile's own for
-/// a matrix/TRC one, sRGB for none or one that is not.
+/// a matrix/TRC one, a grey one's curve over sRGB's primaries and white,
+/// under which equal channels are neutral, and sRGB for none or any other.
 fn transform_of(icc: Option<&[u8]>) -> Result<(Transform, String)> {
-    Ok(match icc.map(MatrixTrc::parse) {
-        Some(Some(profile)) => {
-            let name = profile
-                .description
-                .as_deref()
-                .map_or("embedded profile", |said| {
-                    jxl::space_said(said).unwrap_or(said)
-                })
-                .into();
-            (Transform::from_profile(&profile)?, name)
-        }
-        Some(None) => (
-            Transform::srgb()?,
-            "sRGB (the embedded profile is not a matrix one)".into(),
-        ),
-        None => (Transform::srgb()?, "sRGB (no profile)".into()),
-    })
+    let Some(icc) = icc else {
+        return Ok((Transform::srgb()?, "sRGB (no profile)".into()));
+    };
+    let name = |description: Option<&str>| {
+        description
+            .map_or("embedded profile", |said| {
+                jxl::space_said(said).unwrap_or(said)
+            })
+            .to_string()
+    };
+    if let Some(profile) = MatrixTrc::parse(icc) {
+        let name = name(profile.description.as_deref());
+        return Ok((Transform::from_profile(&profile)?, name));
+    }
+    if let Some(profile) = GreyTrc::parse(icc) {
+        let name = name(profile.description.as_deref());
+        let transform = Transform {
+            trc: profile.curves(),
+            ..Transform::srgb()?
+        };
+        return Ok((transform, name));
+    }
+    Ok((
+        Transform::srgb()?,
+        "sRGB (the embedded profile is not a matrix one)".into(),
+    ))
 }
 
 /// A picture file's samples taken to sRGB's, encoded: what
@@ -1864,7 +1892,9 @@ struct Tags {
     model: String,
 }
 
-/// The EXIF from a TIFF structure, as rawler reads a raw's.
+/// The EXIF from a TIFF structure, as rawler reads a raw's, and the
+/// lens a Panasonic's or an Olympus's names only in its maker note, as
+/// a raw's is found (`with_maker_note_lens_name`).
 fn read_tags(tiff: &[u8]) -> Option<Tags> {
     crate::decode::tiff_budget::judge_bytes(tiff)
         .map_err(|e| log::warn!("the picture's EXIF: {e}"))
@@ -1884,15 +1914,17 @@ fn read_tags(tiff: &[u8]) -> Option<Tags> {
         .orientation
         .and_then(Orientation::from_exif)
         .unwrap_or_default();
+    let mut metadata = RawMetadata {
+        exif,
+        model: model.clone(),
+        make: make.clone(),
+        lens: None,
+        unique_image_id: None,
+        rating: None,
+    };
+    crate::decode::rawler_backend::with_maker_note_lens_name(&mut metadata, tiff);
     Some(Tags {
-        metadata: RawMetadata {
-            exif,
-            model: model.clone(),
-            make: make.clone(),
-            lens: None,
-            unique_image_id: None,
-            rating: None,
-        },
+        metadata,
         orientation,
         make,
         model,
@@ -2108,21 +2140,7 @@ impl MatrixTrc {
         if bytes.len() < 132 || &bytes[16..20] != b"RGB " || &bytes[20..24] != b"XYZ " {
             return None;
         }
-        let u32_at = |at: usize| -> Option<u32> {
-            bytes
-                .get(at..at + 4)
-                .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
-        };
-        let count = u32_at(128)? as usize;
-        let mut tags = std::collections::HashMap::new();
-        for i in 0..count {
-            let at = 132 + i * 12;
-            let sig = bytes.get(at..at + 4)?;
-            let offset = u32_at(at + 4)? as usize;
-            let size = u32_at(at + 8)? as usize;
-            let data = bytes.get(offset..offset.checked_add(size)?)?;
-            tags.insert([sig[0], sig[1], sig[2], sig[3]], data);
-        }
+        let tags = profile_tags(bytes)?;
         let xyz = |sig: &[u8; 4]| -> Option<[f64; 3]> {
             let d = tags.get(sig)?;
             if d.len() < 20 || &d[0..4] != b"XYZ " {
@@ -2163,6 +2181,60 @@ impl MatrixTrc {
             }
         }
     }
+}
+
+/// What a grey ICC profile says: one curve, to the light of a neutral,
+/// with its description when it has one.
+struct GreyTrc {
+    trc: Trc,
+    description: Option<String>,
+}
+
+impl GreyTrc {
+    /// The profile's curve; none for a profile that is not grey to XYZ,
+    /// or that cannot be read, or whose curve gives no light for some
+    /// 16-bit value (a negative gamma's black). One to Lab has a curve
+    /// to lightness, not to light, and is not read.
+    fn parse(bytes: &[u8]) -> Option<Self> {
+        if bytes.len() < 132 || &bytes[16..20] != b"GRAY" || &bytes[20..24] != b"XYZ " {
+            return None;
+        }
+        let tags = profile_tags(bytes)?;
+        let trc = parse_curve(tags.get(b"kTRC")?)?;
+        if !trc.lut(16).iter().all(|v| v.is_finite()) {
+            return None;
+        }
+        Some(Self {
+            trc,
+            description: tags.get(b"desc").and_then(|d| parse_description(d)),
+        })
+    }
+
+    /// The curve for each of three equal channels.
+    fn curves(self) -> [Trc; 3] {
+        [self.trc.clone(), self.trc.clone(), self.trc]
+    }
+}
+
+/// A profile's tags by their signatures; none when its table runs past
+/// its end.
+fn profile_tags(bytes: &[u8]) -> Option<std::collections::HashMap<[u8; 4], &[u8]>> {
+    let u32_at = |at: usize| -> Option<u32> {
+        bytes
+            .get(at..at + 4)
+            .map(|b| u32::from_be_bytes([b[0], b[1], b[2], b[3]]))
+    };
+    let count = u32_at(128)? as usize;
+    let mut tags = std::collections::HashMap::new();
+    for i in 0..count {
+        let at = 132 + i * 12;
+        let sig = bytes.get(at..at + 4)?;
+        let offset = u32_at(at + 4)? as usize;
+        let size = u32_at(at + 8)? as usize;
+        let data = bytes.get(offset..offset.checked_add(size)?)?;
+        tags.insert([sig[0], sig[1], sig[2], sig[3]], data);
+    }
+    Some(tags)
 }
 
 /// A profile's media white. A version 4 profile's `wtpt` is D50 by
@@ -2668,6 +2740,84 @@ mod tests {
         }
     }
 
+    /// A grey profile of this curve, to `pcs`.
+    pub(super) fn grey_profile(curve: &[u8], pcs: &[u8; 4], name: &str) -> Vec<u8> {
+        let mut icc = profile_with(
+            SRGB_RED,
+            SRGB_GREEN,
+            SRGB_BLUE,
+            name,
+            vec![(*b"kTRC", curve.to_vec())],
+        );
+        icc[16..20].copy_from_slice(b"GRAY");
+        icc[20..24].copy_from_slice(pcs);
+        icc
+    }
+
+    /// Gamma 2.2 as a profile's one entry holds it, in 256ths.
+    const GAMMA_22: &[u8] = b"curv\0\0\0\0\0\0\0\x01\x02\x33";
+
+    /// A grey file is read by its profile's curve, at 8 and 16 bits, as
+    /// a neutral of that light, and its thumbnail agrees.
+    #[test]
+    fn a_grey_profiles_curve_is_read() {
+        let icc = grey_profile(GAMMA_22, b"XYZ ", "Grey here");
+        let to = ToSrgb::of_profile(Some(&icc)).unwrap();
+        assert!(!to.is_srgb());
+        let sixteen: Vec<u16> = (0..64 * 64).map(|i| (i % 64) as u16 * 1040).collect();
+        let eight: Vec<u8> = sixteen.iter().map(|v| (v >> 8) as u8).collect();
+        let tags = crate::exif::Tags::Nothing;
+        let mut files = [Cursor::new(Vec::new()), Cursor::new(Vec::new())];
+        crate::exif::write_grey16_tiff_tagged(&mut files[0], 64, 64, &sixteen, Some(&icc), tags)
+            .unwrap();
+        crate::exif::write_grey8_tiff_tagged(&mut files[1], 64, 64, &eight, Some(&icc), tags)
+            .unwrap();
+        for (file, bits) in files.into_iter().zip([16u8, 8]) {
+            let bytes = file.into_inner();
+            let pic = decode_picture(&bytes).unwrap();
+            assert_eq!((pic.space.as_str(), pic.bits), ("Grey here", bits));
+            // No light of its own to balance from: sRGB's white, as before.
+            assert_eq!(pic.white, RgbSpace::SRGB.white);
+            let thumb = to.rgb8(&image::load_from_memory(&bytes).unwrap());
+            for x in 0..64 {
+                let v = match bits {
+                    16 => f32::from(sixteen[x]) / 65535.0,
+                    _ => f32::from(eight[x]) / 255.0,
+                };
+                let want = v.powf(563.0 / 256.0);
+                let got = pic.image.pixel(x, 5);
+                assert!(
+                    got.iter().all(|g| (g - want).abs() < 1e-5),
+                    "{bits} bits, {v}: {got:?} for {want}"
+                );
+                let level = f32::from(thumb.get_pixel(x as u32, 5)[1]);
+                let want = 255.0 * crate::color::srgb_encode(want);
+                assert!((level - want).abs() <= 0.6, "{level} for {want}");
+            }
+        }
+        // Under sRGB's own curve the samples stay as they are.
+        let srgb = grey_profile(&srgb_table(1024), b"XYZ ", "sGray here");
+        assert!(ToSrgb::of_profile(Some(&srgb)).unwrap().is_srgb());
+        // A curve to lightness is not one to light, a table cut short is
+        // none, and gamma -1 has no light for black: taken as sRGB, as
+        // any profile not read is.
+        let lab = grey_profile(GAMMA_22, b"Lab ", "Lab here");
+        let negative = b"para\0\0\0\0\0\0\0\0\xff\xff\0\0";
+        let negative = grey_profile(negative, b"XYZ ", "Negative here");
+        // And one whose light runs out between two 8-bit values alone:
+        // (x - 1/512)^-1 above 1/1024.
+        let between = [
+            &b"para\0\0\0\0\0\x03\0\0\xff\xff\0\0\0\x01\0\0"[..],
+            b"\xff\xff\xff\x80\0\0\0\0\0\0\0\x40",
+        ]
+        .concat();
+        let between = grey_profile(&between, b"XYZ ", "Between here");
+        for icc in [&lab[..], &icc[..200], &negative, &between] {
+            assert!(GreyTrc::parse(icc).is_none());
+            assert!(transform_of(Some(icc)).unwrap().1.starts_with("sRGB ("));
+        }
+    }
+
     #[test]
     fn a_profile_is_read_and_srgbs_lands_on_the_working_matrix() {
         let p = MatrixTrc::parse(&profile(SRGB_RED, SRGB_GREEN, SRGB_BLUE, "sRGB built here"))
@@ -2890,6 +3040,113 @@ mod tests {
         let plain = tiff_head(4, 4, 1, 8);
         assert!(read_tags(&plain).is_some());
         assert!(read_tags(&with_garbage_ifd(plain, 200, 256 << 10)).is_none());
+    }
+
+    /// A JPEG of a few pixels whose EXIF is `exif`.
+    fn jpeg_of(exif: Vec<u8>) -> Vec<u8> {
+        let mut jpeg = Vec::new();
+        let mut enc = image::codecs::jpeg::JpegEncoder::new_with_quality(&mut jpeg, 95);
+        enc.set_exif_metadata(exif).unwrap();
+        enc.write_image(&[128; 5 * 3 * 3], 5, 3, image::ExtendedColorType::Rgb8)
+            .unwrap();
+        jpeg
+    }
+
+    /// EXIF blocks whose maker note names a lens, a Panasonic's and an
+    /// Olympus's of either name, each with the name.
+    fn exifs_with_a_noted_lens() -> Vec<(&'static str, Vec<u8>, &'static str)> {
+        use crate::decode::style::tests::orf_lensed;
+        let leica = "LEICA DG SUMMILUX 15/F1.7";
+        let olympus = "OLYMPUS M.17mm F2.8";
+        let orf = |make| orf_lensed(make, olympus.as_bytes());
+        vec![
+            (
+                "panasonic",
+                crate::testing::panasonic_lens_head(leica),
+                leica,
+            ),
+            ("olympus", orf("OLYMPUS CORPORATION"), olympus),
+            ("om-system", orf("OM Digital Solutions"), olympus),
+        ]
+    }
+
+    /// A JPEG whose lens is named only in its maker note has it as its
+    /// own, opened and probed for the library both.
+    #[test]
+    fn a_jpegs_lens_is_read_from_its_maker_note() {
+        let path = scratch("lens.jpg");
+        for (maker, exif, lens) in exifs_with_a_noted_lens() {
+            let jpeg = jpeg_of(exif);
+            let picture = decode_picture(&jpeg).unwrap();
+            assert_eq!(picture.shot.lens_model.as_deref(), Some(lens), "{maker}");
+            assert_eq!(picture.metadata.exif.lens_model.as_deref(), Some(lens));
+            assert_eq!(picture.shot.lens_make, None, "{maker}: not guessed");
+            std::fs::write(&path, &jpeg).unwrap();
+            let probe = probe_path(&path).unwrap();
+            assert_eq!(probe.lens_model.as_deref(), Some(lens), "{maker}");
+        }
+        crate::testing::remove_dir_retry(path.parent().unwrap());
+    }
+
+    /// A JPEG that names its lens in the EXIF keeps that name, and one
+    /// whose maker note is of another maker, names nothing, or is not
+    /// there has none.
+    #[test]
+    fn a_jpeg_with_no_lens_in_its_maker_note_is_as_it_was() {
+        let lens = |exif: Vec<u8>| decode_picture(&jpeg_of(exif)).unwrap().shot.lens_model;
+        assert_eq!(lens(exif_payload()).as_deref(), Some("RF50mm F1.8 STM"));
+        assert_eq!(lens(crate::testing::panasonic_lens_head("None")), None);
+        assert_eq!(lens(crate::testing::panasonic_lens_head("")), None);
+        let canon = crate::decode::style::tests::orf_lensed("Canon", b"OLYMPUS M.17mm F2.8");
+        assert_eq!(lens(canon), None);
+        assert_eq!(lens(tiff_head(4, 4, 1, 8)), None);
+    }
+
+    /// An EXIF cut short anywhere, or with any byte of it damaged, is
+    /// read without a panic; its other tags stand, and a lens it still
+    /// names is a name.
+    #[test]
+    fn a_damaged_maker_note_costs_a_picture_its_lens_alone() {
+        let named = |bytes: &[u8]| {
+            let tags = read_tags(bytes)?;
+            if let Some(name) = &tags.metadata.exif.lens_model {
+                assert!(name.bytes().all(|b| b == b' ' || b.is_ascii_graphic()));
+            }
+            Some((tags.make, tags.metadata.exif.lens_model))
+        };
+        for (maker, exif, lens) in exifs_with_a_noted_lens() {
+            let (make, whole) = named(&exif).unwrap();
+            assert_eq!(whole.as_deref(), Some(lens), "{maker}");
+            for n in 0..exif.len() {
+                named(&exif[..n]);
+                for to in [0x00, 0x01, 0x7f, 0xff] {
+                    let mut hurt = exif.clone();
+                    hurt[n] = to;
+                    named(&hurt);
+                }
+            }
+            // The lens's own bytes, last in the block, made no text.
+            let mut hurt = exif.clone();
+            let at = hurt.len() - lens.len() - 1;
+            hurt[at] = 0x07;
+            assert_eq!(named(&hurt), Some((make, None)), "{maker}");
+        }
+    }
+
+    /// The `picture_head` fuzz target's seeds, a JPEG and its bare EXIF
+    /// of each maker whose note names a lens, written to the folder
+    /// `GREYCARD_PICTURE_SEEDS` names (fuzz/README.md).
+    #[test]
+    #[ignore]
+    fn write_picture_head_seeds() {
+        let dir = std::path::PathBuf::from(
+            std::env::var_os("GREYCARD_PICTURE_SEEDS").expect("GREYCARD_PICTURE_SEEDS is a folder"),
+        );
+        std::fs::create_dir_all(&dir).unwrap();
+        for (maker, exif, _) in exifs_with_a_noted_lens() {
+            std::fs::write(dir.join(format!("seed-{maker}-exif")), &exif).unwrap();
+            std::fs::write(dir.join(format!("seed-{maker}-jpeg")), jpeg_of(exif)).unwrap();
+        }
     }
 
     /// The head of an uncompressed TIFF of `w` by `h` pixels, `spp`

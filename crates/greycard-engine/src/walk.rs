@@ -37,7 +37,7 @@ use greycard_edit::retouch::{Patch, Retouch};
 use greycard_edit::{DetailWants, WhiteShift};
 use greycard_gpu::wgpu;
 use greycard_render::detail::DetailPlanes;
-use greycard_render::finish::{Guide, Source, guide_plane};
+use greycard_render::finish::{BeforeFilm, Guide, Source, guide_plane};
 
 use crate::highlight_fill::{Filled, KeptFill, StandIn};
 use crate::stages::{Delta, Facts, Fills, Keep, Masks, Purpose, Stage, Step, Steps, Tap, quarters};
@@ -453,6 +453,19 @@ pub struct Patched<'a> {
 /// keys its answers; none where neither is known.
 pub type DenoisedBy = Option<(greycard_ai::denoise::Tiling, greycard_ai::denoise::Runs)>;
 
+/// Whose memory the learned denoiser works in
+/// ([`Models::denoiser_memory`]).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum DenoiserMemory {
+    /// The process's: it runs on the processor.
+    Process,
+    /// A device's that is on the machine's memory, or is not known not
+    /// to be, and the bytes its run asks of it.
+    Shared(u64),
+    /// A graphics card's own.
+    Card,
+}
+
 /// The models a walk runs, lent by whoever holds them.
 pub trait Models {
     /// Whether the learned denoiser `model` is to be had, and why not
@@ -488,6 +501,13 @@ pub trait Models {
     /// it was made by. None where nothing says, as for a test's.
     fn denoises_by(&mut self, _model: &'static greycard_ai::Model) -> DenoisedBy {
         None
+    }
+
+    /// Whose memory the learned denoiser `model` works in: for a merge,
+    /// which asks the machine for its own first. The process's where
+    /// nothing says.
+    fn denoiser_memory(&mut self, _model: &'static greycard_ai::Model) -> DenoiserMemory {
+        DenoiserMemory::Process
     }
 
     /// The steps of the last [`Models::denoise_until`] and their
@@ -668,6 +688,12 @@ pub trait Hold {
         false
     }
 
+    /// Whether the editor is stopping, for a walk that gives way to
+    /// nothing else ([`Leaving`]).
+    fn leaving(&self) -> bool {
+        false
+    }
+
     /// Whether a device error short of a lost device leaves the
     /// session its context, this walk going on on the CPU: a walk
     /// nobody waits on (a prefetch) or a file's (an export) is not
@@ -724,6 +750,20 @@ const READ_BACK_TRIES: u32 = 3;
 pub struct NoHold;
 
 impl Hold for NoHold {}
+
+/// A walk that gives way once the editor is stopping, as the hold it is
+/// of says ([`Hold::leaving`]), and to nothing else that hold would.
+pub struct Leaving<'a>(pub &'a dyn Hold);
+
+impl Hold for Leaving<'_> {
+    fn give_way(&self, _next: &Stage) -> bool {
+        self.0.leaving()
+    }
+
+    fn give_way_inside(&self, _stage: &Stage) -> bool {
+        self.0.leaving()
+    }
+}
 
 /// An export's walk: nothing to hold, a give-way only once `stop` is
 /// set (its set canceled), between stages and inside those that can
@@ -876,8 +916,15 @@ struct Point {
 /// The learned denoiser's pair [`Kept::drop_pair`] let go: its pictures
 /// are freed when this is dropped, on whichever thread that is.
 #[must_use = "dropping it frees the pair's pictures here"]
-// Held only to be dropped where the pair is to be freed.
-pub struct DroppedPair(#[allow(dead_code)] Vec<Point>);
+pub struct DroppedPair(Vec<Point>);
+
+#[cfg(test)]
+impl DroppedPair {
+    /// A pair of no pictures.
+    pub(crate) fn empty_by_test() -> Self {
+        Self(Vec::new())
+    }
+}
 
 /// What walks keep for the walks after them. A clone shares every
 /// picture it holds, and is a walk's own to resume from and keep in
@@ -904,6 +951,11 @@ pub struct Kept {
     /// picture it was made from: a viewport's Amount drag blurs again
     /// from it.
     blurred: Option<crate::lens_blur::Prepared>,
+    /// A held slider's picture before the film, on the device, with the
+    /// very picture it was made from and what the finish reads of it.
+    film_scene: Option<(Arc<WorkingImage>, Arc<greycard_gpu::Image>, BeforeFilm)>,
+    /// What a held slider's film prints by on the device.
+    film_made: Option<Arc<crate::film::Made>>,
     /// The refined masks' picture, with the steps to the picture it
     /// was tapped from.
     mask_picture: Option<(Vec<Step>, Arc<greycard_render::refine::MaskPicture>)>,
@@ -1040,9 +1092,9 @@ fn align(kept: &[Step], steps: &[Step]) -> Option<(usize, Vec<Option<usize>>)> {
 /// as [`Kept::resume`] finds a point, its steps the start of the walk's
 /// picture and its places allowed, or as [`Kept::turned`] turns a base
 /// or a pair made at another turn. What a point holds (a picture on
-/// the device, a retouch's unmade fills) is not weighed: an answer of
-/// yes where the point would not serve only lets a walk go on as it
-/// would have.
+/// the device, a retouch's unmade fills, the masks' bands) is not
+/// weighed: an answer of yes where the point would not serve only lets
+/// a walk go on as it would have.
 pub(crate) fn would_resume(
     kept: &[Step],
     places: &[Place],
@@ -1132,7 +1184,7 @@ impl Kept {
             .enumerate()
             .filter_map(|(i, p)| {
                 let (at, map) = align(&p.steps, &steps.steps)?;
-                let serves = Self::point_serves(p, steps, plan, at, &map)
+                let serves = self.point_serves(p, steps, plan, at, &map)
                     && (!p.rested
                         || learned_of(&p.steps)
                             .is_some_and(|model| models.denoises_by(model) == p.by))
@@ -1259,8 +1311,11 @@ impl Kept {
     /// Whether point `p`, whose steps make the start of `steps`' picture
     /// up to `at` ([`align`], `map`), serves a walk under `plan`: its
     /// places allowed, and a picture on the device only for a walk that
-    /// goes on there. A retouch's unmade fills are [`Kept::resume`]'s.
+    /// goes on there. Nor one past the masks' bands without them: they are
+    /// made beside the walk, and one that stopped before they landed kept
+    /// none. A retouch's unmade fills are [`Kept::resume`]'s.
     fn point_serves(
+        &self,
         p: &Point,
         steps: &Steps,
         plan: &[Place],
@@ -1278,6 +1333,27 @@ impl Kept {
             && (!matches!(p.buf, KeptBuf::Device(_))
                 || (plan.get(next) == Some(&Place::Gpu)
                     && !matches!(steps.steps.get(next), Some(Step::Op(Stage::Finish(_))))))
+            && (p.taps.planes.is_some()
+                || !matches!(self.tapped_planes(&steps.steps[..at]), Some(None)))
+    }
+
+    /// The masks' bands kept here that the tap in `steps` would make: none
+    /// inside where they are not kept, and none at all without a tap.
+    fn tapped_planes(&self, steps: &[Step]) -> Option<Option<Arc<DetailPlanes>>> {
+        steps.iter().enumerate().find_map(|(t, s)| match s {
+            Step::Tap(Tap::Planes {
+                wants,
+                haze_after,
+                level_scale,
+                ..
+            }) => Some(
+                self.planes
+                    .as_ref()
+                    .filter(|k| k.serves(&steps[..t], wants, *haze_after, *level_scale))
+                    .map(|k| k.planes.clone()),
+            ),
+            _ => None,
+        })
     }
 
     /// Whether point `p` is a base or a pair that [`Kept::turned`] turns
@@ -1353,6 +1429,7 @@ impl Kept {
         self.uploaded = None;
         self.haze = None;
         self.blurred = None;
+        self.film_scene = None;
         self.points = points;
         Some(self.points.len() - 1)
     }
@@ -1379,6 +1456,9 @@ impl Kept {
         }
         if self.blurred.as_ref().is_some_and(|b| !b.held_by(&held)) {
             self.blurred = None;
+        }
+        if (self.film_scene.as_ref()).is_some_and(|(from, ..)| !held(from)) {
+            self.film_scene = None;
         }
     }
 
@@ -1410,6 +1490,8 @@ impl Kept {
         self.uploaded = None;
         self.haze = None;
         self.blurred = None;
+        self.film_scene = None;
+        self.film_made = None;
     }
 
     /// Let go of the picture before the sharpen where the device holds
@@ -1467,6 +1549,14 @@ impl Kept {
         self.points = rest;
         self.drop_orphaned_upload();
         DroppedPair(pair)
+    }
+
+    /// The pair [`Kept::drop_pair`] handed back, kept again: between the
+    /// two, nothing was walked.
+    pub fn keep_pair(&mut self, pair: DroppedPair) {
+        for point in pair.0 {
+            self.put(point);
+        }
     }
 
     /// The bytes of the learned pair kept while the denoiser is off
@@ -1704,7 +1794,7 @@ impl Kept {
     pub fn starts_past(&self, steps: &Steps, plan: &[Place], at: usize) -> bool {
         self.points.iter().any(|p| {
             align(&p.steps, &steps.steps).is_some_and(|(past, map)| {
-                past > at && Self::point_serves(p, steps, plan, past, &map)
+                past > at && self.point_serves(p, steps, plan, past, &map)
             }) || (p.steps.len() > at && Self::turns_to(p, steps, plan))
         })
     }
@@ -1745,6 +1835,13 @@ impl Kept {
     #[cfg(test)]
     pub(crate) fn upload(&self) -> Option<&Arc<greycard_gpu::Image>> {
         self.uploaded.as_ref().map(|(_, image)| image)
+    }
+
+    /// A held slider's scene before the film on the device, for the tests
+    /// of what is kept.
+    #[cfg(test)]
+    pub(crate) fn film_scene(&self) -> Option<&Arc<greycard_gpu::Image>> {
+        self.film_scene.as_ref().map(|(_, scene, _)| scene)
     }
 
     /// The dehaze's reduced copy, for the tests of what is kept.
@@ -2452,22 +2549,7 @@ fn start(
         // after its keeps are put: a point kept there holds none, and the
         // walk resumed from it does not pass their tap again.
         if taps.planes.is_none() {
-            taps.planes = steps.steps[..at]
-                .iter()
-                .enumerate()
-                .find_map(|(t, s)| match s {
-                    Step::Tap(Tap::Planes {
-                        wants,
-                        haze_after,
-                        level_scale,
-                        ..
-                    }) => kept
-                        .planes
-                        .as_ref()
-                        .filter(|k| k.serves(&steps.steps[..t], wants, *haze_after, *level_scale))
-                        .map(|k| k.planes.clone()),
-                    _ => None,
-                });
+            taps.planes = kept.tapped_planes(&steps.steps[..at]).flatten();
         }
         let settings = settings_of(steps);
         return Ok((
@@ -2962,6 +3044,12 @@ fn attempt(
                     });
                 }
                 ran?;
+                // Kept by their steps, which are the same whether or not
+                // a fill was made: of the picture before this one.
+                if matches!(stage, Stage::Retouch(..)) {
+                    kept.planes = None;
+                    kept.mask_picture = None;
+                }
                 // A step with a part run on the device is the device's,
                 // so a point it keeps serves only a plan that puts it
                 // there.
@@ -3824,10 +3912,11 @@ fn cpu_op(
                 Some(_) => None,
             };
             let stage = quick.as_ref().unwrap_or(stage);
+            let before = BeforeFilm::of(&image, st.meta.source, stage.stock());
             match crate::film::apply(image, stage, &give_way).map_err(failed)? {
                 crate::film::Applied::Printed(print, read) => {
                     // The regions stay the scene's, placed on the print.
-                    place_on_print(st, &print, stage);
+                    place_on_print(st, &print, stage, before);
                     st.buf = Buf::Working(Arc::new(print));
                     st.meta.source = Source::Film(read);
                 }
@@ -3850,15 +3939,27 @@ fn cpu_op(
     Ok(())
 }
 
+/// Whether `steps` are a held slider's ([`Purpose::Held`]).
+fn is_held(steps: &Steps) -> bool {
+    steps.ops().any(|s| matches!(s, Stage::ReduceHeld(_)))
+}
+
 /// The regions' plane under `stage`'s `print`, whose cells place a
-/// pixel in them ([`greycard_render::finish::Guide::over`]).
-fn place_on_print(st: &mut Carried, print: &WorkingImage, stage: &crate::film::FilmStage) {
+/// pixel in them ([`greycard_render::finish::Guide::over`]), and beside
+/// it the scene printed, which Auto reads.
+fn place_on_print(
+    st: &mut Carried,
+    print: &WorkingImage,
+    stage: &crate::film::FilmStage,
+    before: BeforeFilm,
+) {
     let full = (st.meta.full.0 as usize, st.meta.full.1 as usize);
     st.taps.guide = st.taps.guide.take().map(|g| {
-        Arc::new(match stage.reduced_by {
+        let over = match stage.reduced_by {
             1 => g.over(print),
             k => g.over_reduced(print, k as usize, full),
-        })
+        };
+        Arc::new(over.with_before_film(before))
     });
 }
 
@@ -4147,11 +4248,57 @@ fn device_run(
             };
             let give_way = || hold.give_way_inside(asked);
             let mut let_go = |need, free| models.let_go_for_op(need, free);
-            match crate::film::apply_on_device(ctx, input, stage, &give_way, &mut let_go)? {
+            // A held slider's print stays on the device, its scene there
+            // from one move to the next where the move leaves it.
+            if stage.reduced_by > 1 {
+                let size = (input.width, input.height);
+                let made = crate::film::Made::of(ctx, stage, size, kept.film_made.take())?;
+                kept.film_made = Some(made.clone());
+                let (scene, before) = match kept.film_scene.take() {
+                    // The scene is the last move's; what it is printed on
+                    // is this one's.
+                    Some((from, scene, before)) if Arc::ptr_eq(&from, input) => {
+                        (scene, before.printed_on(stage.stock()))
+                    }
+                    _ => (
+                        Arc::new(ctx.upload(input)?),
+                        BeforeFilm::of(input, st.meta.source, stage.stock()),
+                    ),
+                };
+                kept.film_scene = Some((input.clone(), scene.clone(), before.clone()));
+                let full = (st.meta.full.0 as usize, st.meta.full.1 as usize);
+                let Some(drawn) =
+                    crate::film::draw_on_device(ctx, &scene, full, &made, &give_way, &mut let_go)?
+                else {
+                    return Err(greycard_gpu::Error::GaveWay);
+                };
+                let guide = st.taps.guide.take();
+                st.taps.guide =
+                    guide.map(|g| Arc::new(g.over_cells(drawn.cells).with_before_film(before)));
+                st.buf = Buf::Texture(drawn.texture);
+                st.meta.source = Source::Film(drawn.print);
+                seconds.push(StageTime::since("film", On::Gpu, started));
+                places.push(Place::Gpu);
+                return Ok(());
+            }
+            let before = BeforeFilm::of(input, st.meta.source, stage.stock());
+            // The viewport's print is left on the device as it is drawn,
+            // and read back for what the guide measures of it.
+            let shown = walked.sharpen_mask.is_none()
+                && matches!(
+                    steps.steps.get(end),
+                    Some(Step::Op(Stage::Finish(crate::stages::Finish::Shader)))
+                );
+            let (applied, texture) =
+                crate::film::print_on_device(ctx, input, stage, shown, &give_way, &mut let_go)?;
+            match applied {
                 crate::film::Applied::Printed(print, read) => {
                     // The regions stay the scene's, placed on the print.
-                    place_on_print(st, &print, stage);
-                    st.buf = Buf::Working(Arc::new(print));
+                    place_on_print(st, &print, stage, before);
+                    st.buf = match texture {
+                        Some(texture) => Buf::Texture(texture),
+                        None => Buf::Working(Arc::new(print)),
+                    };
                     st.meta.source = Source::Film(read);
                 }
                 crate::film::Applied::GaveWay => return Err(greycard_gpu::Error::GaveWay),
@@ -4209,8 +4356,9 @@ fn device_run(
                 let image = Arc::new(ctx.upload(picture)?);
                 seconds.push(StageTime::since("upload", On::Queued, started));
                 // Held past the first op it would hold a frame's
-                // picture on the card for nothing.
-                if !download {
+                // picture on the card for nothing, but a held slider's,
+                // which its next move reads again.
+                if !download || is_held(steps) {
                     kept.uploaded = Some((picture.clone(), image.clone()));
                 }
                 image
@@ -4692,7 +4840,7 @@ impl PlanesJob {
 }
 
 #[cfg(test)]
-mod tests {
+pub(crate) mod tests {
     use std::cell::Cell;
 
     use greycard_core::develop::defringe::defringe;
@@ -4710,7 +4858,7 @@ mod tests {
 
     /// A small Bayer raw with edges and texture for every stage to
     /// bite on: a ramp, a bright disk, and a fine checker.
-    fn frame() -> Arc<RawFrame> {
+    pub(crate) fn frame() -> Arc<RawFrame> {
         frame_of(160, 120, [1.0, 1.0])
     }
 
@@ -6473,8 +6621,8 @@ mod tests {
     /// An edit with the film walks as the same edit without it, then
     /// the film's print of that picture (`film::apply`) to the bit, and
     /// hands the finish a film's print. On a device the run before it
-    /// is read back for it, in the viewport too, whose picture then
-    /// comes in memory; a move of the film alone walks again from the
+    /// is read back for it, in the viewport too, whose print is left
+    /// there as its texture; a move of the film alone walks again from the
     /// developed picture kept before it. On greycard-film's made pack.
     #[test]
     fn the_film_walks_as_its_stage_on_the_developed_picture() {
@@ -6511,7 +6659,14 @@ mod tests {
         let guide = before.taps.guide.clone().expect("a guide plane");
         // Placed on the print, whose own cells they are read among.
         let printed = after.taps.guide.clone().expect("a guide plane");
-        assert_eq!(*printed, guide.over(&picture(&after)));
+        // Beside them the scene printed, which Auto reads: it aims at it,
+        // not at the print of it.
+        let scene = BeforeFilm::of(&picture(&before), before.meta.source, stage.stock());
+        assert_eq!(
+            *printed,
+            guide.over(&picture(&after)).with_before_film(scene)
+        );
+        assert!(guide.before_film.is_none(), "no film, nothing before it");
         assert_eq!((&printed.data, printed.range), (&guide.data, guide.range));
         assert_ne!(printed.cells, guide.cells);
 
@@ -6531,7 +6686,7 @@ mod tests {
             &NoHold,
         )
         .expect("the viewport walks");
-        assert!(matches!(walked.buf, Buf::Working(_)));
+        assert!(matches!(walked.buf, Buf::Texture(_)));
         assert_eq!(walked.meta.source, Source::Film(read));
         let mut warmer = on.clone();
         warmer.film.exposure = 0.5;
@@ -7602,6 +7757,78 @@ mod tests {
             .fold(0f32, f32::max);
         println!("a monochrome raw on the device against the CPU: {worst:.3e} relative at worst");
         assert!(worst <= 1e-4, "{worst:.3e}");
+    }
+
+    /// A float raw's NaN photosites are repaired before the mosaic
+    /// reaches the device: the picture made there is finite, the CPU's
+    /// within the demosaics' tolerance, and the clean frame's where the
+    /// defects were.
+    #[test]
+    fn a_float_raws_nan_photosites_leave_no_mark_on_a_device() {
+        let Some(mut gpu) = device() else {
+            return;
+        };
+        let e = Edit::default();
+        let purpose = Purpose::Export(Box::default());
+        for pattern in [CfaPattern::rggb(), CfaPattern::xtrans()] {
+            let raw = frame_on(pattern.clone(), 160, 120, [1.0, 1.0]);
+            let floats = raw.samples.to_f32();
+            let with = |defects: &[(usize, f32)]| {
+                let mut v = floats.clone();
+                for &(i, bad) in defects {
+                    v[i] = bad;
+                }
+                Input::Raw(Arc::new(RawFrame {
+                    samples: Samples::F32(v),
+                    ..(*raw).clone()
+                }))
+            };
+            // Off the checker's edges and the disk's: singles and a pair
+            // on the ramp.
+            let defects = [
+                (100 * 160 + 40, f32::NAN),
+                (100 * 160 + 41, f32::NAN),
+                (20 * 160 + 30, f32::NAN),
+                (60 * 160 + 20, f32::NAN),
+            ];
+            let mut go = |input: &Input, on_device: bool| {
+                let mut none = None;
+                let steps = stages::stages(&e, &purpose, &input.facts(0), None);
+                let plan = plan(&steps, &purpose, on_device);
+                let walked = walk(
+                    &steps,
+                    &plan,
+                    input,
+                    &mut Kept::new(),
+                    &mut NoModels,
+                    if on_device { &mut gpu } else { &mut none },
+                    &NoHold,
+                )
+                .unwrap();
+                assert_eq!(walked.places.contains(&Place::Gpu), on_device);
+                picture(&walked)
+            };
+            let broken = with(&defects);
+            let (device, cpu) = (go(&broken, true), go(&broken, false));
+            let clean = go(&with(&[]), true);
+            let worst = |a: &WorkingImage, b: &WorkingImage| {
+                a.data
+                    .iter()
+                    .zip(&b.data)
+                    .map(|(a, b)| {
+                        if a.is_finite() {
+                            (a - b).abs()
+                        } else {
+                            f32::MAX
+                        }
+                    })
+                    .fold(0f32, f32::max)
+            };
+            let (apart, mark) = (worst(&device, &cpu), worst(&device, &clean));
+            println!("{pattern}: {apart:.3e} from the CPU, {mark:.3e} from the clean frame");
+            assert!(apart < 2e-3, "{pattern}: {apart:.3e} from the CPU");
+            assert!(mark < 0.1, "{pattern}: {mark:.3e} from the clean frame");
+        }
     }
 
     /// An export lent a device whose ops fail goes on on the CPU, as
