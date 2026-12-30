@@ -380,11 +380,82 @@ fn resets_through_the_window(
     assert!(live(app, name), "{title}: lit again");
 }
 
-/// Stars change the panel, not the edit. The reset on Favorites still
-/// acts on the original edit and participates in the same undo history;
-/// the last star taken off leaves Favorites open, empty.
 #[test]
-fn favorites_share_edits_and_history_but_starring_is_not_an_edit() {
+fn long_titles_fit_at_the_narrowest_panel() {
+    use crate::testing::{section_bounds, settle};
+    crate::testing::drawing_backend();
+    let (app, _state) = open_with(Edit::default());
+    app.set_raw_input(true);
+    app.set_demosaic_hint("reading the raw".into());
+    for (language, section) in [
+        ("", "OutputSharpenSection"),
+        ("", "BlackWhiteSection"),
+        ("", "WhiteBalanceSection"),
+        ("", "DemosaicSection"),
+        ("fr", "OutputSharpenSection"),
+        ("fr", "DemosaicSection"),
+    ] {
+        slint::select_bundled_translation(language).unwrap();
+        let title = || section_bounds(&app, section, "Section::title-words");
+        app.set_right_size(450.0);
+        settle(&app);
+        let full = title().1.width;
+        app.set_right_size(280.0);
+        settle(&app);
+        let (at, size) = title();
+        assert_eq!(size.width, full, "{language} {section} title cut");
+        assert!(
+            at.x + full <= section_bounds(&app, section, "Section::reset-slot").0.x,
+            "{section} title under reset"
+        );
+        app.window().dispatch_event(WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(at.x + 1.0, at.y + 1.0),
+        });
+        slint::platform::update_timers_and_animations();
+        let hovered = crate::testing::section_part(&app, section, "Section::title-words").unwrap();
+        assert_eq!(hovered.size().width, full, "{section} title cut on hover");
+    }
+    slint::select_bundled_translation("").unwrap();
+}
+
+#[test]
+fn a_heading_hints_at_favorites_but_only_the_menu_changes_them() {
+    use crate::panel::panels::{FAVORITES, with};
+    use crate::testing::{click_with, press, section_bounds, settle};
+    use slint::platform::{Key, PointerEventButton};
+    let (app, _state) = open_with(Edit::default());
+    crate::panel::panels::show(&app, &crate::settings::Settings::default());
+    settle(&app);
+    let (at, size) = section_bounds(&app, "LightSection", "Section::title-words");
+    let (x, y) = (at.x + size.width / 2.0, at.y + size.height / 2.0);
+    app.window().dispatch_event(WindowEvent::PointerMoved {
+        position: slint::LogicalPosition::new(x, y),
+    });
+    slint::platform::update_timers_and_animations();
+    i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(800));
+    slint::platform::update_timers_and_animations();
+    assert_eq!(
+        app.get_tip_text(),
+        crate::tr!("Right-click to add to Favorites")
+    );
+    let folded = app.get_collapsed_light();
+    click_with(&app, PointerEventButton::Right, x, y);
+    settle(&app);
+    assert_eq!(app.get_tip_text(), "");
+    press(&app, Key::Escape);
+    settle(&app);
+    assert_eq!(app.get_collapsed_light(), folded);
+    click(&app, x, y);
+    assert_ne!(app.get_collapsed_light(), folded);
+    let favorites = with(|l| l.custom(FAVORITES).map(|t| t.sections.clone())).unwrap();
+    assert!(favorites.is_empty());
+}
+
+/// Favorites change the panel, not the edit. The reset on Favorites still
+/// acts on the original edit and participates in the same undo history;
+/// the last section taken out leaves Favorites open, empty.
+#[test]
+fn favorites_share_edits_and_history_but_membership_is_not_an_edit() {
     use crate::panel::panels::{FAVORITES, go_to, with};
     use crate::testing::{click_panel_tab, section_bounds, settle};
     let mut edit = Edit::default();
@@ -393,26 +464,42 @@ fn favorites_share_edits_and_history_but_starring_is_not_an_edit() {
     let (app, state) = open_with(edit.clone());
     // Favorites as a first start has it: empty and hidden.
     crate::panel::panels::show(&app, &crate::settings::Settings::default());
-    let star = |section| {
+    let favorites = || with(|l| l.custom(FAVORITES).map(|t| t.sections.clone())).unwrap();
+    let choose = |section, command: &str| {
+        use crate::testing::{click_with, downs_to, press};
+        use slint::platform::{Key, PointerEventButton};
         settle(&app);
-        let (at, size) = section_bounds(&app, section, "Section::favorite-button");
-        click(&app, at.x + size.width / 2.0, at.y + size.height / 2.0);
+        let (at, size) = section_bounds(&app, section, "Section::title-words");
+        let before = favorites();
+        click_with(
+            &app,
+            PointerEventButton::Right,
+            at.x + size.width / 2.0,
+            at.y + size.height / 2.0,
+        );
+        settle(&app);
+        assert_eq!(favorites(), before);
+        for _ in 0..downs_to(&app, &crate::i18n::text(command), section) {
+            press(&app, Key::DownArrow);
+        }
+        press(&app, Key::Return);
         settle(&app);
     };
-    let favorites = || with(|l| l.custom(FAVORITES).map(|t| t.sections.clone())).unwrap();
     let before = steps(&state);
-    star("LightSection");
+    let folded = app.get_collapsed_light();
+    choose("LightSection", "Add to favorites");
+    assert_eq!(app.get_collapsed_light(), folded);
     click_panel_tab(&app, "Effects");
-    star("GrainSection");
-    assert!(with(|l| l.tab_shown(FAVORITES)), "a star shows Favorites");
+    choose("GrainSection", "Add to favorites");
+    assert!(with(|l| l.tab_shown(FAVORITES)), "adding shows Favorites");
     go_to(&app, FAVORITES);
     assert_eq!(favorites(), ["light", "grain"]);
     assert_eq!(steps(&state), before);
     let mut reset = edit.clone();
     reset.light = Default::default();
     resets_through_the_window(&app, &state, "LightSection", "light", &reset);
-    star("LightSection");
-    star("GrainSection");
+    choose("LightSection", "Remove from favorites");
+    choose("GrainSection", "Remove from favorites");
     assert_eq!(app.get_panel_tab(), "Custom");
     assert_eq!(app.get_custom_panel(), FAVORITES);
     assert!(with(|l| l.tab_shown(FAVORITES)), "still on the strip");

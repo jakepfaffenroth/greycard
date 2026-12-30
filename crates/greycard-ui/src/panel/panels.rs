@@ -17,7 +17,7 @@
 //!
 //! Favorites is a custom tab made for every user (`FAVORITES`): the
 //! star in a section's heading puts the section in it or takes it out.
-//! It starts empty and hidden, a star shows it, and only the user hides
+//! It starts empty and hidden, the first section added shows it, and only the user hides
 //! it again; it is never renamed or removed.
 
 use std::cell::RefCell;
@@ -50,7 +50,7 @@ impl CustomTab {
     /// language on show, any other's as typed.
     pub(crate) fn title(&self) -> String {
         if self.id == FAVORITES {
-            // The custom tab the stars in section headings fill
+            // The custom tab the menus of section headings fill
             tr!("Favorites")
         } else {
             self.name.clone()
@@ -394,8 +394,8 @@ impl Layout {
             .is_some_and(|t| t.sections.iter().any(|s| s == section))
     }
 
-    /// `section` starred into Favorites or out of it: in at the end,
-    /// and Favorites shown if hidden, so a star is never lost; out, and
+    /// `section` put into Favorites or taken out of it: in at the end,
+    /// and Favorites shown if hidden, so a section is never lost; out, and
     /// Favorites stays as the user left it, empty or not. Whether it is
     /// in now; None for a section no tab can hold.
     pub(crate) fn star(&mut self, section: &str) -> Option<bool> {
@@ -1184,7 +1184,7 @@ fn left(app: &App, tab: &str, section: &str) {
 
 /// Whether a section of a built-in view is on show, and whether it is
 /// on show only for the edit it holds, by the resets the window gives;
-/// and whether a custom tab lists a section, for the stars.
+/// and whether a custom tab lists a section, for the headings' menus.
 fn answer_sections(app: &App) {
     app.on_tab_holds(|tab, section, _epoch| holds(&tab, &section));
     app.on_section_shown(|view, section, _epoch, resets| {

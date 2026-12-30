@@ -2126,12 +2126,12 @@ export component App inherits Window {
     /// A tab one place up the strip (-1) or down (1), by the menu.
     callback tool-nudged(string, int);
     /// Whether custom tab `tab` lists `section`, asked again whenever
-    /// `panels-epoch` moves; and the star in a section's heading that
+    /// `panels-epoch` moves; and the menu of a section's heading that
     /// puts it in Favorites, the built-in custom tab, or takes it out
     /// (`panel::panels`).
     pure callback tab-holds(string, string, int) -> bool;
     callback toggle-favorite(string);
-    function star(section: string) {
+    function change-favorite(section: string) {
         // A section leaving the tab on show takes its focus with it.
         if (root.shown-tab == "Custom" && root.custom-panel == "favorites") { keys.focus(); }
         root.toggle-favorite(section);
@@ -7879,9 +7879,10 @@ export component App inherits Window {
                                     view-changed => { root.view-changed(); }
                                 }
                                 if section == "look" && root.shows("develop", section): LookSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7916,9 +7917,10 @@ export component App inherits Window {
                                     view-changed => { root.view-changed(); }
                                 }
                                 if section == "white-balance" && root.shows("develop", section): WhiteBalanceSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -7983,9 +7985,10 @@ export component App inherits Window {
                                     develop-changed => { root.view-changed(); }
                                 }
                                 if section == "camera" && root.shows("develop", section): CameraSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8011,9 +8014,10 @@ export component App inherits Window {
                                     camera-profiles-all-changed => { root.camera-profiles-all-changed(); }
                                 }
                                 if section == "light" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): LightSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8046,9 +8050,10 @@ export component App inherits Window {
                                     develop-changed => { root.develop-changed(); }
                                 }
                                 if section == "color" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): ColorSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8068,9 +8073,10 @@ export component App inherits Window {
                                     view-changed => { root.view-changed(); }
                                 }
                                 if section == "curves" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): CurvesSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8118,9 +8124,10 @@ export component App inherits Window {
                                     view-changed => { root.view-changed(); }
                                 }
                                 if section == "mixer" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): MixerSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8151,9 +8158,10 @@ export component App inherits Window {
                                 // picture is mono or it is not, so this one
                                 // is not offered on the Masks tab.
                                 if section == "black-and-white" && root.shows("develop", section): BlackWhiteSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8177,9 +8185,10 @@ export component App inherits Window {
                                     view-changed => { root.view-changed(); }
                                 }
                                 if section == "grading" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): GradingSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8224,9 +8233,10 @@ export component App inherits Window {
                                 // every mask can carry one, each with its
                                 // switch.
                                 if section == "tint" && (root.shows("develop", section) || (root.shown-tab == "Masks" && root.target > 0)): TintSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8295,9 +8305,10 @@ export component App inherits Window {
                                     develop-changed => { root.view-changed(); }
                                 }
                                 if section == "noise" && root.shows("develop", section): NoiseSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8326,9 +8337,10 @@ export component App inherits Window {
                                     merge-again => { root.merge-again(); }
                                 }
                                 if section == "lens" && root.shows("develop", section): LensSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8391,9 +8403,10 @@ export component App inherits Window {
                                 // develop op, so the worker runs it, after the
                                 // retouch and before the sharpen.
                                 if section == "detail" && root.shows("develop", section): DetailSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8412,9 +8425,10 @@ export component App inherits Window {
                                     develop-changed => { root.develop-changed(); }
                                 }
                                 if section == "sharpen" && root.shows("develop", section): SharpenSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8439,9 +8453,10 @@ export component App inherits Window {
                                 // The unsharp mask on the finished picture,
                                 // after the tone work: the viewport's to draw.
                                 if section == "output-sharpen" && root.shows("develop", section): OutputSharpenSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8478,9 +8493,10 @@ export component App inherits Window {
                                     view-changed => { root.view-changed(); }
                                 }
                                 if section == "proof" && root.shows("develop", section): ProofSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8496,9 +8512,10 @@ export component App inherits Window {
                                     choose-proof-file => { root.choose-proof-file(); }
                                 }
                                 if section == "monitor" && root.shows("develop", section): MonitorSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8518,9 +8535,10 @@ export component App inherits Window {
                                     canvas-changed => { root.canvas-changed(); }
                                 }
                                 if section == "demosaic" && root.shows("develop", section): DemosaicSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8550,9 +8568,10 @@ export component App inherits Window {
                                 // Global only: a picture is a negative or it
                                 // is not, so it is not offered on the Masks tab.
                                 if section == "negative" && root.shows("film", section): NegativeSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8582,9 +8601,10 @@ export component App inherits Window {
                                     apply-to-roll => { root.negative-apply-to-roll(); }
                                 }
                                 if section == "film" && root.film-shown && root.shows("film", section): FilmSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8616,9 +8636,10 @@ export component App inherits Window {
                                     fetch => { root.film-data-fetch(); }
                                 }
                                 if section == "vignette" && root.shows("effects", section): VignetteSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8639,9 +8660,10 @@ export component App inherits Window {
                                     view-changed => { root.view-changed(); }
                                 }
                                 if section == "grain" && root.shows("effects", section): GrainSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8667,9 +8689,10 @@ export component App inherits Window {
                                 // sharpen, each effect a section with its own
                                 // switch.
                                 if section == "bloom" && root.shows("effects", section): BloomSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8686,9 +8709,10 @@ export component App inherits Window {
                                     develop-changed => { root.develop-changed(); }
                                 }
                                 if section == "halation" && root.shows("effects", section): HalationSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8709,9 +8733,10 @@ export component App inherits Window {
                                     develop-changed => { root.develop-changed(); }
                                 }
                                 if section == "diffusion" && root.shows("effects", section): DiffusionSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }
@@ -8729,9 +8754,10 @@ export component App inherits Window {
                                 // The lens blur: a develop op, after the
                                 // retouch and before the Detail section.
                                 if section == "lens-blur" && root.shows("effects", section): LensBlurSection {
+                                    ctrl-click-favorite: root.ctrl-click-menu;
                                     favoritable: root.shown-tab != "Masks";
                                     favorite: root.tab-holds("favorites", section, root.panels-epoch);
-                                    favorite-clicked => { root.star(section); }
+                                    favorite-clicked => { root.change-favorite(section); }
                                     reorderable: develop-stack.movable;
                                     reorder-started => { develop-stack.start(i); }
                                     reorder-moved(x, y) => { develop-stack.move(x, y); }

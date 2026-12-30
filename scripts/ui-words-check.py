@@ -158,7 +158,7 @@ NAMES = set("""
 Library Develop Grid Loupe Compare Cull Lightbox Settings Fit Fill Done
 Patch Subject People Sky Object Depth Whole Linear Radial Temperature Tint
 Exposure Dehaze Chroma Lens Models Film Folders Add Copy Paste Sync Delete Replace
-With Back Remove Move Clear Download Edit Effects Info Masks Crop Retouch
+With Back Remove Move Clear Download Edit Effects Favorites Info Masks Crop Retouch
 Proof Keys Output Export Import Offline
 Lightroom RawTherapee PureRAW Windows Mac macOS Linux Ctrl Shift Alt Esc
 Option Enter Tab Space Home End Runtime License Licenses Kept Bus Province
