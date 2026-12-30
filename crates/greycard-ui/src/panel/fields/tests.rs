@@ -58,7 +58,6 @@ fn the_fields_menu_shows_its_fields_and_sends_what_was_typed() {
         assert_eq!(app.global::<MetaFields>().get_shown(), key);
         for (id, n) in [
             ("title-field", words),
-            ("keyword-field", words),
             ("country-field", words),
             ("author-field", credit),
             ("website-field", credit),
@@ -66,6 +65,9 @@ fn the_fields_menu_shows_its_fields_and_sends_what_was_typed() {
         ] {
             assert_eq!(there(id), n, "{id} under {key}");
         }
+        // The keywords have a section of their own, whatever is picked.
+        let keywords = count_id(&app, "KeywordsSection::keyword-field");
+        assert_eq!(keywords, 1, "keywords under {key}");
         assert_eq!(state.borrow().sidecars[0].meta.title, "Dusk", "sent");
     }
     // One a later build knows and this one does not is the default.

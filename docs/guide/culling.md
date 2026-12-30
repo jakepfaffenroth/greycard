@@ -257,7 +257,7 @@ is the same in Library, the Loupe, and Info, and greycard remembers it.
 |---|---|
 | **Default** | The fields above. |
 | **EXIF** | What the camera wrote: the camera and lens, the exposure and how it was set, the white balance, the flash, the capture time, the position, and the camera's own author and copyright. To read, not to type in; what the file does not say is left out. |
-| **IPTC** | The title, the caption, the keywords, and the place, and under them who made the frame and how it may be used. |
+| **IPTC** | The title, the caption, and the place, and under them who made the frame and how it may be used. |
 | **EXIF + IPTC** | Both, one under the other. |
 
 The fields **IPTC** adds are typed as the title is, and go on every
