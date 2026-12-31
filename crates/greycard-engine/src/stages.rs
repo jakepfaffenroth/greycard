@@ -619,7 +619,8 @@ pub enum Stage {
     /// Mosaic to the network's camera RGB and the plain demosaic's
     /// beside it.
     Learned(&'static greycard_ai::Model),
-    /// The profiled denoise, on camera RGB.
+    /// The profiled denoise, on camera RGB; or first of all on a
+    /// picture input, by the noise measured on it.
     Denoise(DenoiseOptions),
     /// The learned highlight fill (notes §719 §1a), on camera RGB before
     /// the file's warp, by the name of the version this build has
@@ -701,7 +702,7 @@ pub enum Stage {
     Sharpen(SharpenOptions, Delta),
     /// The film simulation (`crate::film`), last in the develop, after
     /// the sharpen: the scene printed, which the finish takes as a
-    /// picture rendered already. On the CPU for now.
+    /// picture rendered already.
     Film(crate::film::FilmStage),
     /// Working to what the purpose ends at.
     Finish(Finish),
@@ -795,7 +796,7 @@ impl Stage {
     /// Whether the stage has a device version a plan can place on the
     /// GPU: the CA, the profiled denoise, the lens when it moves a
     /// pixel, the defringe, the lens blur, the local contrast, the
-    /// dehaze, the effects, and the sharpen.
+    /// dehaze, the effects, the film, and the sharpen.
     pub fn device(&self) -> bool {
         match self {
             Stage::Ca(_)
@@ -1585,6 +1586,13 @@ pub fn stages(
             }
         }
         InputKind::Picture { white, .. } => {
+            // On the picture as it was decoded, before the turn, so a
+            // turn keeps it; and before the white balance, so the noise
+            // it measures is the file's own.
+            if reduced && settings.denoise.is_some() {
+                s.skip("the denoise", Skip::Reduced);
+            }
+            s.op_if(settings.denoise.filter(|_| !reduced).map(Stage::Denoise));
             s.op_if(quarters(facts.turn).map(Stage::Orient));
             s.op_if((bin > 1).then_some(Stage::Reduce(bin)));
             // As shot is the offset of zero, which is no stage; a kelvin
@@ -1772,9 +1780,12 @@ pub fn stages(
     // The film's stage, resolved here, where its halation decides ours:
     // a print with its own halation takes our Halation's place, as its
     // grain takes our Grain's in the finish (§878).
-    let film = film(edit, facts, &mut s);
+    let mut film = film(edit, facts, &mut s);
+    if let (Some(film), Purpose::Held(factor)) = (&mut film, purpose) {
+        film.reduced_by = *factor;
+    }
     let mut effects = edit.effects;
-    if film.as_ref().is_some_and(|f| f.halation) {
+    if film.as_ref().is_some_and(|f| f.halation > 0.0) {
         effects.halation.enabled = false;
     }
     s.op_if(
@@ -1840,12 +1851,28 @@ pub fn held_factor(zoom: f32) -> Option<u32> {
 }
 
 /// Whether `edit` may be developed reduced while a slider of it is
-/// held ([`Purpose::Held`]): not with a film, whose pass is the CPU's
-/// over the frame's own size; nor with a mask that reads the Detail
-/// section's planes or the picture from before it, which are the size
-/// of the whole picture and drawn over one that size.
+/// held ([`Purpose::Held`]): not with a mask that reads the Detail
+/// section's planes, which are the size of the whole picture and drawn
+/// over one that size; nor with one that reads the picture (a luminance
+/// or a color range), on or off, whichever picture it reads: a range
+/// over a reduced one is read over more of the frame, and its edge would
+/// move at the release.
 pub fn may_reduce_held(edit: &Edit) -> bool {
-    !edit.film.acts() && edit.detail_wants() == greycard_edit::DetailWants::default()
+    edit.detail_wants() == greycard_edit::DetailWants::default()
+        && !edit.adjustments.iter().any(|a| a.mask.reads_picture())
+}
+
+/// What a held slider's develop of `edit` is for: reduced on a
+/// view at `fit`, its zoom there, that shows the picture small enough
+/// ([`held_factor`]) where the edit lets it ([`may_reduce_held`]); the
+/// viewport's own, in full, otherwise. `reduces` is false on a device
+/// that computes the Detail section wrongly at the reduced size
+/// (`greycard_gpu::held_reduce_faulty`), which is always given the
+/// viewport's.
+pub fn held_purpose(edit: &Edit, fit: Option<f32>, reduces: bool) -> Purpose {
+    fit.filter(|_| reduces && may_reduce_held(edit))
+        .and_then(held_factor)
+        .map_or(Purpose::Viewport, Purpose::Held)
 }
 
 /// The film stage `edit` asks for on the frame `facts` describes, or
@@ -3460,8 +3487,8 @@ mod tests {
         let mut switched_off = brighter.clone();
         switched_off.light.enabled = false;
         assert_eq!(stops(&switched_off), stops(&on));
-        // The film's halation stands in for ours while its switch is
-        // on; off, ours runs again, as it does with no film.
+        // The film's halation stands in for ours at any amount of its
+        // own; at none, ours runs again, as it does with no film.
         let halation = |e: &Edit| {
             stages(e, &Purpose::Viewport, &raw(0), None)
                 .ops()
@@ -3476,9 +3503,15 @@ mod tests {
         glowing.effects.halation.amount = 0.4;
         assert!(glowing.film.halation);
         assert!(!halation(&glowing), "the film's stands in");
-        glowing.film.halation = false;
+        glowing.film.set_halation(0.01);
+        assert!(!halation(&glowing), "at any amount");
+        glowing.film.set_halation(0.0);
         assert!(halation(&glowing));
+        // A hand-written switch on over an amount of none, likewise.
         glowing.film.halation = true;
+        glowing.film.halation_amount = 0.0;
+        assert!(halation(&glowing));
+        glowing.film.set_halation(1.0);
         glowing.film.enabled = false;
         assert!(halation(&glowing), "no film, ours");
     }
@@ -3874,16 +3907,24 @@ mod tests {
     fn a_picture_s_list_turns_and_reduces_it() {
         let edit = everything();
         let viewport = stages(&edit, &Purpose::Viewport, &picture(1), None);
-        assert_eq!(names(&viewport)[..3], ["orient", "defringe", "keep Base"]);
+        assert_eq!(
+            names(&viewport)[..4],
+            ["denoise", "orient", "defringe", "keep Base"]
+        );
         let unturned = stages(&edit, &Purpose::Viewport, &picture(0), None);
-        assert_eq!(names(&unturned)[..2], ["defringe", "keep Base"]);
+        assert_eq!(names(&unturned)[..3], ["denoise", "defringe", "keep Base"]);
         let reduced = stages(&edit, &Purpose::Reduced, &picture(1), None);
         assert_eq!(
             names(&reduced)[..4],
             ["orient", "reduce 2", "defringe", "keep Base"]
         );
-        // A picture is not denoised, so nothing of that is skipped.
-        assert_eq!(reduced.skipped, [("the capture sharpen", Skip::Reduced)]);
+        assert_eq!(
+            reduced.skipped,
+            [
+                ("the denoise", Skip::Reduced),
+                ("the capture sharpen", Skip::Reduced)
+            ]
+        );
     }
 
     /// A picture's white balance is its first step after the turn and
@@ -4728,6 +4769,28 @@ mod tests {
         };
         assert!(denoises(&linear(false)));
         assert!(!denoises(&linear(true)));
+    }
+
+    /// A picture takes the profiled denoise before its turn and its
+    /// white balance, never in a reduced develop, and never the learned
+    /// denoiser.
+    #[test]
+    fn a_picture_is_denoised_first() {
+        let mut edit = everything();
+        edit.noise.enabled = true;
+        for turn in 0..4 {
+            let s = stages(&edit, &Purpose::Viewport, &picture(turn), None);
+            assert!(matches!(s.steps[0], Step::Op(Stage::Denoise(_))), "{turn}");
+        }
+        let s = stages(&edit, &Purpose::Reduced, &picture(1), None);
+        assert!(!s.ops().any(|o| matches!(o, Stage::Denoise(_))));
+        assert!(s.skipped.contains(&("the denoise", Skip::Reduced)));
+        edit.noise.learned = greycard_edit::Learned::Best;
+        let s = stages(&edit, &Purpose::Viewport, &picture(0), None);
+        assert!(
+            !s.ops()
+                .any(|o| matches!(o, Stage::Denoise(_) | Stage::Learned(_)))
+        );
     }
 
     /// Another RGB mosaic, the 4x2 RGBGBGRG of a converted Super CCD

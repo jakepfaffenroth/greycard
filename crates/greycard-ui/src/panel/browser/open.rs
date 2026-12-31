@@ -80,7 +80,7 @@ pub(crate) fn open_loaded(
     app: &App,
     worker: &Rc<Worker>,
     files: Vec<PathBuf>,
-    held: Vec<crate::rows::Held>,
+    held: impl Into<crate::rows::HeldList>,
     ids_known: bool,
     select: usize,
 ) {
@@ -114,12 +114,16 @@ pub(crate) fn open_loaded(
     // Another folder's files, and the pictures kept are keyed by the
     // last one's numbering.
     drop_placeholder(&mut st, app);
+    // A list that opens on no frame has nothing to clear these later.
+    crate::panel::cull::clear_placeholder_words(app);
+    app.set_edit_unmade(false);
     st.culling.hold = None;
     st.culling.prefetch.want(Vec::new());
     // The frame the list is left on, for the history's back and forward.
     let left = crate::panel::visited::frame_of(&st);
     st.current = None;
     current_moved(&mut st);
+    crate::edited::note_editing(&mut st, app, worker);
     crate::panel::look_preview::end(&st, app);
     st.views.picked.clear();
     // The requests for the old list's sidecars are dropped with it.
@@ -127,26 +131,28 @@ pub(crate) fn open_loaded(
     // The narrowed counts held are the old list's, never this one's.
     st.views.narrowed.get_mut().opened();
     let count = files.len();
-    let mut sidecars = Vec::with_capacity(count);
-    let mut from_row = Vec::with_capacity(count);
-    let mut ids = Vec::with_capacity(count);
-    for h in held {
-        sidecars.push(h.sidecar);
-        from_row.push(h.from_row);
-        ids.push(h.id);
-    }
+    let crate::rows::HeldList {
+        sidecars,
+        from_row,
+        ids,
+        titles,
+        under,
+    } = held.into();
     // An edit not saved is in memory only: the disk's copy just read
-    // would put the older edit back.
-    let carried = crate::sidecars::carried(&st);
-    st.sidecars = sidecars;
-    st.from_row = from_row;
+    // would put the older edit back. So is one made while a move holds
+    // its frame, the later of the two when a frame has both.
+    let mut carried = crate::sidecars::carried(&st);
+    carried.extend(crate::panel::move_frames::edits_waiting(&st));
+    // The old list's own go with no hold on the window.
+    let old = (
+        std::mem::replace(&mut st.sidecars, sidecars),
+        std::mem::replace(&mut st.from_row, from_row),
+        std::mem::replace(&mut st.files, files),
+    );
+    let old_count = old.2.len();
+    crate::roots::let_go(old, old_count);
+    st.views.titles = titles;
     let ids = ids_known.then_some(ids);
-    // The cells, each file's own and its versions' (a collection's
-    // frames, found by their files' paths, so the files go in first),
-    // and their pictures' vectors, every one to be asked for. A folder
-    // of its own: the grid's zoom does not carry its appetite for large
-    // pictures over to it.
-    st.files = files.clone();
     // Each frame still listed keeps its edit not saved over the disk's;
     // one gone from the list lets it go, and says so.
     crate::sidecars::put_back(&mut st, carried);
@@ -154,7 +160,11 @@ pub(crate) fn open_loaded(
     crate::panel::merge::held(&mut st);
     // A read out when the lens setting for new edits flipped, and an
     // edit not saved put back, start as it says now.
-    crate::rows::follow_fresh(&mut st);
+    crate::rows::follow_read(&mut st, under.as_ref());
+    // The cells, each file's own and its versions' (a collection's
+    // frames, found by their files' paths), and their pictures' vectors,
+    // every one to be asked for. A folder of its own: the grid's zoom
+    // does not carry its appetite for large pictures over to it.
     crate::versions::list(&mut st);
     // The frame a Go to folder asked for, its stack opened when a closed
     // one hides it: before anything is sized to the cells.
@@ -185,7 +195,7 @@ pub(crate) fn open_loaded(
     crate::edited::note_list(&st, worker);
     // The new folder's rows as the index has them now, and a pass
     // over it on the indexer's thread to bring them up to date.
-    st.views.index_passed = vec![true; files.len()];
+    st.views.index_passed = vec![true; count];
     st.views.index_pass_ready = false;
     st.views.index_progress = None;
     st.views.index_tries = 0;
@@ -243,7 +253,7 @@ pub(crate) fn open_loaded(
     // runs on the GPU like every later one.
     // A frame the setup was to open belongs to the list just
     // replaced, and goes with it.
-    let deferred = !st.launch.setup_ran && !files.is_empty();
+    let deferred = !st.launch.setup_ran && count > 0;
     st.launch.select_at_start = deferred
         .then_some(select)
         .filter(|_| not_reopened.is_none());
@@ -259,9 +269,7 @@ pub(crate) fn open_loaded(
     {
         let st = state.borrow();
         let seed = seed_near(&st, worker, seed);
-        for c in 0..st.cells.len() {
-            worker.send(crate::rows::thumb_job(&st, c));
-        }
+        crate::rows::ask_all(&st, worker, 0..st.cells.len());
         // After the pushes, which clear the queue's order.
         if let Some(cell) = seed {
             worker.want_thumbnails(cell, cell);
@@ -270,7 +278,7 @@ pub(crate) fn open_loaded(
     tracing::debug!(
         "browser: {} frames in, rows read by {:.1} ms, the list made by {:.1} ms, \
          thumbnails asked by {:.1} ms",
-        files.len(),
+        count,
         ids.as_secs_f64() * 1e3,
         listed.as_secs_f64() * 1e3,
         started.elapsed().as_secs_f64() * 1e3
@@ -293,7 +301,7 @@ pub(crate) fn open_loaded(
         if gone_to.is_some() {
             app.invoke_reveal_selected();
         }
-    } else if !files.is_empty() && !deferred && not_reopened.is_none() {
+    } else if count > 0 && !deferred && not_reopened.is_none() {
         tracing::warn!("no frames pass the filter");
         app.set_status(filter::nothing_shown().into());
         // A batch run would wait for a picture that never comes.
@@ -435,10 +443,23 @@ pub(crate) fn open_row(st: &mut State, app: &App, worker: &Worker, row: i32, ext
         crate::panel::cull::enter_developed(st, app);
     }
     if !crate::rows::is_loaded(st, i) && !crate::rows::is_offline(st, i) {
-        pick_pending(st, app, i, row);
+        pick_pending(st, app, worker, i, row);
         return;
     }
     open_frame(st, app, worker, i);
+}
+
+/// Info's lines on how the frame was shot, emptied as another frame
+/// is chosen: the last one's are not this one's.
+fn clear_shot(app: &App) {
+    app.set_shot_camera("".into());
+    app.set_shot_style("".into());
+    app.set_shot_settings("".into());
+    app.set_shot_taking("".into());
+    app.set_shot_exposure("".into());
+    app.set_shot_size("".into());
+    app.set_shot_time("".into());
+    app.set_shot_when("".into());
 }
 
 /// Frame `i` picked while its sidecar stands in from its row: it is
@@ -449,12 +470,15 @@ pub(crate) fn open_row(st: &mut State, app: &App, worker: &Worker, row: i32, ext
 /// pick. Keys pressed on it meanwhile are requests of their own, queued
 /// behind this one, and reach the frame once it is open; nothing
 /// reaches the frame that was current before the pick.
-fn pick_pending(st: &mut State, app: &App, i: usize, row: i32) {
+fn pick_pending(st: &mut State, app: &App, worker: &Worker, i: usize, row: i32) {
+    app.set_edit_unmade(false);
     // A look previewed from the list was the last frame's.
     crate::panel::look_preview::end(st, app);
     // The zoom kept between frames: the view left, noted before the
     // frame changes.
     crate::panel::viewport::leaving(st, app, i);
+    // A repair's stroke or a drag under the pointer ends with its frame.
+    crate::panel::retouch::drags_dropped(st, app);
     // Leaving the frame before: its panel saved, as an open saves it,
     // unless it was itself a pick whose panel was never its own.
     if st.culling.cull.is_none()
@@ -494,11 +518,20 @@ fn pick_pending(st: &mut State, app: &App, i: usize, row: i32) {
     }
     app.set_selected(row);
     show_file_name(st, app, Some(&path));
+    clear_shot(app);
+    if st.culling.cull.is_some() {
+        // Culling has its lines from the index, so a step never
+        // blinks them.
+        crate::panel::cull::show_shot(st, app);
+        crate::panel::cull::show_style(st, app);
+        crate::panel::time_shift::show_shot_time(st, app);
+    }
     app.set_busy(true);
     let line = tr!("reading {}'s sidecar...", file_name(&path));
     app.set_status(line.as_str().into());
     st.views.reading_line = Some(line);
     show_set(st, app);
+    crate::edited::note_editing(st, app, worker);
     let frame = st.key_of(i).expect("a cell of the list");
     crate::rows::request_in(
         st,
@@ -535,7 +568,7 @@ fn pick_pending(st: &mut State, app: &App, i: usize, row: i32) {
                     .is_some_and(|r| r.unread.is_none())
             {
                 let row = row_of(&st, i).map_or(-1, |r| r as i32);
-                pick_pending(&mut st, app, i, row);
+                pick_pending(&mut st, app, worker, i, row);
                 return;
             }
             open_frame(&mut st, app, worker, i);
@@ -546,13 +579,16 @@ fn pick_pending(st: &mut State, app: &App, i: usize, row: i32) {
 /// The open proper of frame `i`, its sidecar in memory (or its root
 /// offline): the develop on the worker, or in culling its JPEG.
 pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
+    app.set_edit_unmade(false);
     let row = row_of(st, i).map_or(-1, |r| r as i32);
     crate::panel::merge::left(app);
     // A slider held as the frame changes was the last frame's.
     crate::panel::edit::hold_dropped(app);
-    // So was a turn by a drag outside the crop: the next move must
+    // So was a turn by a drag from off the photo: the next move must
     // not set the last frame's angle on this one.
     crate::panel::crop::turn_dropped(st, app);
+    // And a repair's stroke, or a repair or a shape being dragged.
+    crate::panel::retouch::drags_dropped(st, app);
     // A look previewed from the list was the last frame's.
     crate::panel::look_preview::end(st, app);
     // So was a history row's.
@@ -664,6 +700,9 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
         st.develop.generation += 1;
         app.set_selected(row);
         show_file_name(st, app, Some(&file));
+        // Nothing opens to say how it was shot: the index has its time.
+        clear_shot(app);
+        crate::panel::time_shift::show_shot_time(st, app);
         app.set_busy(false);
         show_history(st, app);
         crate::rows::say_offline_for(
@@ -674,6 +713,7 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
         );
         crate::panel::assets::lens_frame_shown(st, app);
         show_set(st, app);
+        crate::edited::note_editing(st, app, worker);
         return;
     }
     // A frame of the export queue, opened from its view: the edit it
@@ -794,12 +834,8 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     st.views.selected_at = Some(std::time::Instant::now());
     app.set_selected(row);
     show_file_name(st, app, Some(&file));
-    // The last file's shot is not this one's; the open says
-    // what this one was.
-    app.set_shot_camera("".into());
-    app.set_shot_exposure("".into());
-    app.set_shot_size("".into());
-    app.set_shot_time("".into());
+    // The open says what this one was.
+    clear_shot(app);
     // A frame standing in under an unreadable sidecar keeps its
     // warning on the status line, and its panel the stand-in's, so
     // nothing the panel does is recorded for it.
@@ -833,6 +869,7 @@ pub(crate) fn open_frame(st: &mut State, app: &App, worker: &Worker, i: usize) {
     // Its neighbors' pictures come as the strip or the grid follows it
     // there and says what it shows.
     show_set(st, app);
+    crate::edited::note_editing(st, app, worker);
 }
 
 /// The job that has the worker open frame `i` under `edit`, at the
@@ -890,9 +927,14 @@ fn sending_open(st: &mut State, path: &Path, version: &Option<std::sync::Arc<str
 /// The frame on screen's file was followed to another path while the
 /// worker held it under the old one (`file_moved`): it is opened again
 /// under the new path, as a file written again under the window is
-/// (`reread_open`). Whether it was.
+/// (`reread_open`). Whether it was. One not opened again (its sidecar
+/// standing in, or no open sent) is still said under the new path.
 pub(crate) fn reopen_moved(st: &mut State, app: &App, worker: &Worker) -> bool {
-    std::mem::take(&mut st.develop.reopen_due) && reread_open(st, app, worker)
+    let reopened = std::mem::take(&mut st.develop.reopen_due) && reread_open(st, app, worker);
+    if !reopened {
+        crate::edited::note_editing(st, app, worker);
+    }
+    reopened
 }
 
 /// Whether the worker's `Opened` at `generation` is for the frame
@@ -985,5 +1027,6 @@ pub(crate) fn reread_open(st: &mut State, app: &App, worker: &Worker) -> bool {
         neighbors_of(st, i),
     );
     st.develop.neighbors_sent = Some(NeighborsSent::of(st, i, st.develop.generation));
+    crate::edited::note_editing(st, app, worker);
     true
 }

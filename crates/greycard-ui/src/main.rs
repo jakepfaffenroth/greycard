@@ -56,6 +56,7 @@ mod scope;
 mod settings;
 mod shared;
 mod sidebars;
+mod sidecar_list;
 mod sidecars;
 mod software_start;
 #[cfg(test)]
@@ -77,9 +78,9 @@ mod window_fit;
 // binary; named here as they were when they were the binary's own.
 pub(crate) use greycard_ui::{
     archive, carried, collections, cull, delete, display, edit_in, export_menu, export_name,
-    export_queue, files, filter, focus_points, gpu_marker, grid, i18n, import, instance, log,
-    move_frames, naming, outline, placeholder, preset_fit, scrolling, selection, sort, strip, tags,
-    tool_results, wheel, zoom,
+    export_queue, files, filter, focus_points, gpu_marker, grid, i18n, import, instance, log, look,
+    move_frames, naming, outline, placeholder, preset_fit, regroup, scrolling, selection, sort,
+    strip, tags, tool_results, wheel, zoom,
 };
 
 // The window's words: `crate::tr!` here as in the library, and the
@@ -132,7 +133,7 @@ pub(crate) use greycard_slint::*;
     about = "RAW editor: open a file or a folder, develop it, export it"
 )]
 struct Cli {
-    /// A RAW, JPEG, PNG or TIFF file to open, or a directory of them.
+    /// A RAW, JPEG, PNG, TIFF, or JPEG XL file to open, or a directory of them.
     /// Without one: the last file's folder if the settings remember
     /// one that still exists, else the desktop's folder chooser.
     path: Option<PathBuf>,
@@ -484,7 +485,7 @@ struct Cli {
     #[arg(long)]
     scope: Option<String>,
     /// Weigh the scopes by the chosen adjustment's mask from the
-    /// start (the panel's Selection toggle), for a screenshot with
+    /// start (the panel's Mask toggle), for a screenshot with
     /// --show-mask
     #[arg(long)]
     scope_selection: bool,
@@ -549,6 +550,12 @@ struct Cli {
     /// to its frame, then quit with the mean
     #[arg(long, value_name = "N", hide = true)]
     time_texture: Option<u32>,
+    /// Once the first develop is at rest, drag each of these sliders as
+    /// a hand does, logging the pictures the drag showed, the gap
+    /// between its frames, and the time from its release to the picture
+    /// at rest, then quit
+    #[arg(long, value_name = "SLIDERS", value_delimiter = ',', hide = true)]
+    time_drag: Vec<panel::time_drag::Slider>,
     /// Open with the before and after view on (Y), side by side, or
     /// split: for the timing runs, a slider timed with the view open
     /// against the same run without it
@@ -719,6 +726,11 @@ enum Fetch {
     /// Every model this machine runs, at once, asked once unprompted
     /// (`panel::models::offer_once`).
     Every,
+    /// Intel's OpenVINO provider, for the learned denoiser on this
+    /// machine's NPU, offered after a develop that ran the denoiser
+    /// (`panel::assets::offer_npu_once`): declined, the denoiser stays
+    /// where it ran, and it is not offered again this session.
+    Npu(&'static greycard_ai::Runtime),
 }
 
 /// A change to one frame's sidecar, by its number in the list, made
@@ -740,7 +752,7 @@ pub(crate) struct State {
     /// Every file's sidecar: its current edit and history. A frame the
     /// index listed holds a stand-in from its row until something needs
     /// the whole sidecar; see `rows`.
-    pub(crate) sidecars: Vec<Sidecar>,
+    pub(crate) sidecars: sidecar_list::Sidecars,
     /// Whether each file's sidecar was read from disk, and what its
     /// row stands in for while it was not (`rows::FromRow`).
     pub(crate) from_row: Vec<rows::FromRow>,
@@ -799,7 +811,7 @@ impl State {
                 .collect(),
             files,
             current: None,
-            sidecars: vec![Sidecar::default(); count],
+            sidecars: vec![Sidecar::default(); count].into(),
             from_row: vec![rows::FromRow::read(); count],
             camera_match: Default::default(),
             import: panel::import::Sheet::default(),
@@ -829,6 +841,7 @@ impl State {
                 facets_wanted: Vec::new(),
                 awaiting_index: false,
                 last_folder: None,
+                restored: None,
                 select_at_start: None,
                 not_reopened: None,
                 overrides_at_start: None,
@@ -852,6 +865,8 @@ impl State {
                 xmp_sidecars: false,
                 placement: greycard_edit::Placement::Beside,
                 lens_on_new: true,
+                default_preset: String::new(),
+                starts: Default::default(),
                 author: String::new(),
                 copyright: String::new(),
                 deletes_allowed: false,
@@ -911,6 +926,7 @@ impl State {
                 export_checks: 0,
                 export_looking: None,
                 export_one_line: None,
+                export_reveal: Default::default(),
                 export_said: None,
                 export_pending: None,
                 export_pending_policy: export::OnExists::Overwrite,
@@ -926,6 +942,7 @@ impl State {
                 edit_in: Default::default(),
                 merge_relist: false,
                 merge_edits: HashMap::new(),
+                brackets: Default::default(),
                 sync: sync::Sync::default(),
                 saves: Default::default(),
                 unsaved: Default::default(),
@@ -934,12 +951,14 @@ impl State {
             culling: owners::Culling {
                 cull: None,
                 cull_move_on: false,
+                rating_key_clears: false,
                 loupe_cull: false,
                 show_developed: false,
                 developed: None,
                 badge_timer: slint::Timer::default(),
                 tags: tags::History::default(),
                 hold: None,
+                left: None,
                 placeholder: None,
                 // Previews come back to the UI thread as the worker's do.
                 prefetch: {
@@ -958,6 +977,14 @@ impl State {
                 compare_tiles: Rc::new(VecModel::default()),
                 drawn: None,
                 owed: None,
+                landed: None,
+                landed_kept: None,
+                // A test's landings are kept at once; one asks for more.
+                landed_every: if cfg!(test) {
+                    std::time::Duration::ZERO
+                } else {
+                    panel::startup::CHOICES_EVERY
+                },
                 laid: None,
                 // The scopes come back as the previews do.
                 scope: {
@@ -996,6 +1023,7 @@ impl State {
                 index: None,
                 index_reader: None,
                 index_ids: vec![None; count],
+                titles: Vec::new(),
                 index_passed: vec![true; count],
                 index_generation: 0,
                 index_of: String::new(),
@@ -1056,14 +1084,17 @@ impl State {
                 drawn_generation: 0,
                 drawn_planes: None,
                 picture_asked: None,
+                corners: Default::default(),
                 as_shot_white: None,
                 before_as_shot: None,
                 white_cache: None,
                 shown_white: None,
                 debounce: slint::Timer::default(),
+                held_pause: slint::Timer::default(),
                 live: None,
                 send_now: false,
                 held_reduced: Default::default(),
+                held_in_full: false,
                 save_timer: slint::Timer::default(),
                 moving: None,
                 checked: Vec::new(),
@@ -1093,6 +1124,7 @@ impl State {
                 bins: None,
                 scope: scope::Scope::default(),
                 curve_drag: None,
+                para_drag: None,
                 hover: None,
                 hover_shown: None,
                 readouts: Vec::new(),
@@ -1112,6 +1144,7 @@ impl State {
                 crop_turn: None,
                 crop_start: Default::default(),
                 crop_last: "Free".into(),
+                crop_last_portrait: None,
                 crop_start_due: false,
                 crop_fit_due: None,
                 fill_choice: None,
@@ -1123,12 +1156,15 @@ impl State {
                 choosing: None,
                 part_pending: None,
                 landscape_pending: None,
+                people_asked: false,
+                landscape_asked: false,
                 landscape_offer: None,
                 part_asks: HashMap::new(),
                 part_dismissed: Default::default(),
                 people_all: Default::default(),
                 picking: None,
                 wheel_rest: None,
+                curve_rest: RefCell::new(None),
                 mask_drag: None,
                 rasters: HashMap::new(),
                 refined: HashMap::new(),
@@ -1157,6 +1193,8 @@ impl State {
                 lens_depth_pending: false,
                 focus_shown: None,
                 asked: HashMap::new(),
+                sent_from: HashMap::new(),
+                tried: HashMap::new(),
                 masks_failed: HashMap::new(),
                 mask_tries: HashMap::new(),
                 retries: HashMap::new(),
@@ -1177,6 +1215,8 @@ impl State {
                 camera: (String::new(), String::new()),
                 other_names: Vec::new(),
                 looks: Vec::new(),
+                looks_kept: Default::default(),
+                by_name: Default::default(),
                 look: None,
                 look_for: None,
                 profile_tone: None,
@@ -1251,6 +1291,7 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     sidebars::show(app);
     keys::install_sheet(app, &state);
     window_fit::full_screen::install(app);
+    window_fit::title_bar::install(app);
     window_fit::menu_bar::install(app, &state);
     window_fit::install_quit(app);
     panel::cull::install(app, &state, &worker);
@@ -1272,12 +1313,14 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::landscape::install(app, &state);
     panel::browser::install(app, &state, &worker);
     panel::words::install(app, &state, &worker);
+    panel::fields::install(app, &state, &worker);
     panel::color::install(app, &state, &worker);
     panel::viewport::install(app, &state, &worker);
     panel::deliver::install(app, &state, &worker);
     panel::export_profiles::install(app, &state);
     panel::export_menu::install(app, &state, &worker);
     panel::export_queue::install(app, &state, &worker);
+    panel::export_reveal::install(app, &state);
     panel::queue_view::install(app, &state, &worker);
     panel::edit::install(app, &state, &worker);
     panel::order::install(app);
@@ -1296,6 +1339,8 @@ pub(crate) fn install_callbacks(app: &App, state: Rc<Shared>, worker: Rc<Worker>
     panel::sync::install(app, &state, &worker);
     panel::menu::install(app, &state, &worker);
     panel::strip_bar::install(app, &state, &worker);
+    panel::strip_look::install(app, &state);
+    panel::grid_look::install(app, &state);
     panel::pop_menu::install(app);
     picture_tip::install(app, &state);
     toast::install(app, &state.borrow().window.toasts);

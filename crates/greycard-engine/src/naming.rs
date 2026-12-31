@@ -15,6 +15,8 @@
 //! Each level of a path, made safe on every platform, is what an
 //! export's file name and the import's folders are cut to ([`safe`]).
 
+use std::path::Path;
+
 /// A calendar day and the time on it to the second, as a camera's
 /// clock reads it: no zone and no fraction. Midnight when only the
 /// day is known.
@@ -88,9 +90,13 @@ pub struct Fields {
     pub total: usize,
     /// The frame's place among imports from this capture date, from one.
     pub date_seq: u64,
-    /// The frame's folder under the import's source, its levels
-    /// joined by `/`; empty for a frame in the source itself.
+    /// The frame's folder under the import's source, or for an export
+    /// under its library root, its levels joined by `/`; empty for a
+    /// frame in the source or the root itself.
     pub folder: String,
+    /// The frame's title, as METADATA has it; empty when it has none.
+    /// An export's alone: an import's frames have no sidecar yet.
+    pub title: String,
 }
 
 /// The tokens a pattern may hold, for the sheet's hint and the error.
@@ -113,9 +119,9 @@ pub const TOKENS: [&str; 15] = [
 ];
 
 /// The tokens an export's Name may hold.
-pub const EXPORT_TOKENS: [&str; 13] = [
+pub const EXPORT_TOKENS: [&str; 15] = [
     "{name}", "{num}", "{seq}", "{total}", "{date}", "{yyyy}", "{mm}", "{dd}", "{hours}", "{mins}",
-    "{secs}", "{ms}", "{camera}",
+    "{secs}", "{ms}", "{camera}", "{title}", "{folder}",
 ];
 
 /// What an empty `{folder}` or `{num}` takes with it from beside it: the
@@ -170,8 +176,17 @@ pub fn expand(pattern: &str, f: &Fields) -> Result<String, PatternError> {
 /// number of the `count` frames exported needs, and made safe as an
 /// import's name is. An unknown or unclosed token is an error, and so
 /// is a pattern that fills to nothing.
+///
+/// `{folder}` makes the frame's folders again where the pattern has a
+/// separator after it, as in `{folder}/{name}`; in the file's own name
+/// its levels are joined by `_`, as an import's name joins them.
+///
+/// A frame with no title fills `{title}` with its file's name, as
+/// `{name}` does, so untitled frames stay told apart. A title too long
+/// for the name is cut ([`fill_titled`]), so what the pattern puts
+/// after it is kept.
 pub fn export_stem(pattern: &str, f: &Fields, count: usize) -> Result<String, PatternError> {
-    let filled = fill(pattern, f, &EXPORT_TOKENS, Some(count))?;
+    let filled = fill_titled(pattern, f, count)?;
     let mut raw: Vec<&str> = filled.split(['/', '\\']).collect();
     let last = raw.pop().map(safe).unwrap_or_default();
     if last.is_empty() {
@@ -186,8 +201,45 @@ pub fn export_stem(pattern: &str, f: &Fields, count: usize) -> Result<String, Pa
     Ok(parts.join("/"))
 }
 
+/// An export's pattern filled, its title cut on a character's edge to
+/// what leaves every level within [`LONGEST`]: [`safe`] cuts a level at
+/// its end, where a `{seq}` or a `{name}` after the title tells frames
+/// apart. Where the rest of a level is too long by itself, the title
+/// keeps its start and [`safe`] cuts the level.
+fn fill_titled(pattern: &str, f: &Fields, count: usize) -> Result<String, PatternError> {
+    let mut filled = fill(pattern, f, &EXPORT_TOKENS, Some(count))?;
+    let titles = pattern.matches("{title}").count();
+    if titles == 0 || safe(&f.title).is_empty() {
+        return Ok(filled);
+    }
+    let mut f = f.clone();
+    f.title = f.title.trim().to_string();
+    loop {
+        let longest = filled.split(['/', '\\']).map(str::len).max();
+        let over = longest.unwrap_or(0).saturating_sub(LONGEST);
+        if over == 0 {
+            return Ok(filled);
+        }
+        // A level may hold the title more than once, so each gives up
+        // its share; what is still over goes the next time round.
+        let mut cut = f.title.len().saturating_sub(over.div_ceil(titles));
+        while !f.title.is_char_boundary(cut) {
+            cut -= 1;
+        }
+        let shorter = f.title[..cut].trim_end().to_string();
+        // Never to nothing, which would be the file's name instead.
+        if safe(&shorter).is_empty() {
+            return Ok(filled);
+        }
+        f.title = shorter;
+        filled = fill(pattern, &f, &EXPORT_TOKENS, Some(count))?;
+    }
+}
+
 /// [`expand`] over `tokens` alone, `{seq}` as wide as [`SEQ_WIDTH`]
-/// or, given the run's `count`, as its last number needs.
+/// or, given an export's `count`, as its last number needs. An export's
+/// pattern holds the folders and the name in one, so there `{folder}`
+/// keeps its levels only ahead of a separator the pattern wrote.
 fn fill(
     pattern: &str,
     f: &Fields,
@@ -256,8 +308,12 @@ fn fill(
                 "total" => count.unwrap_or(f.total).to_string(),
                 "camera" if f.camera.trim().is_empty() => "Unknown camera".into(),
                 "camera" => f.camera.trim().to_string(),
-                // Its levels are `/` alone (`import::folder_under` joins
-                // them so on every platform); a `\` is a character of a
+                // A title no file can be named by (blank, or dots alone)
+                // is none.
+                "title" if safe(&f.title).is_empty() => f.name.clone(),
+                "title" => f.title.trim().to_string(),
+                // Its levels are `/` alone ([`folder_under`] joins them
+                // so on every platform); a `\` is a character of a
                 // folder's name on Linux, and refused as any other is.
                 // Empty, it takes a separator beside it with it, so
                 // `{folder}-{name}` in the source itself is `{name}`. A
@@ -275,9 +331,14 @@ fn fill(
                     continue;
                 }
                 "folder" => {
-                    out.push_str(&f.folder.replace('\\', "_"));
-                    ends_literal = false;
                     rest = &after[close + 1..];
+                    let folder = f.folder.replace('\\', "_");
+                    if count.is_none() || separator_in(rest) {
+                        out.push_str(&folder);
+                    } else {
+                        out.push_str(&folder.replace('/', "_"));
+                    }
+                    ends_literal = false;
                     continue;
                 }
                 other => return Err(PatternError::Unknown(other.to_string())),
@@ -291,6 +352,41 @@ fn fill(
     }
     out.push_str(rest);
     Ok(out)
+}
+
+/// Whether the pattern's own text has a separator, one inside a token
+/// (`{date:%Y/%m}`) aside.
+fn separator_in(pattern: &str) -> bool {
+    let mut in_token = false;
+    pattern.chars().any(|c| {
+        match c {
+            '{' => in_token = true,
+            '}' => in_token = false,
+            _ => {}
+        }
+        !in_token && matches!(c, '/' | '\\')
+    })
+}
+
+/// `file`'s folder under `base`, its levels joined by `/` whatever the
+/// platform: what `{folder}` fills with. Empty for a file in `base`
+/// itself, or one not under it.
+pub fn folder_under(base: &Path, file: &Path) -> String {
+    file.parent()
+        .and_then(|dir| levels_under(base, dir))
+        .unwrap_or_default()
+}
+
+/// The levels of `dir` under `base` joined by `/`, empty for `base`
+/// itself; none when `dir` is not under it.
+pub fn levels_under(base: &Path, dir: &Path) -> Option<String> {
+    let levels: Vec<_> = dir
+        .strip_prefix(base)
+        .ok()?
+        .components()
+        .map(|c| c.as_os_str().to_string_lossy())
+        .collect();
+    Some(levels.join("/"))
 }
 
 /// The last run of digits in a file's name, as the camera wrote it:
@@ -491,6 +587,7 @@ mod tests {
             total: 30,
             date_seq: 42,
             folder: String::new(),
+            title: String::new(),
         }
     }
 
@@ -600,9 +697,9 @@ mod tests {
     fn an_export_name_refuses_what_it_does_not_know_and_nothing() {
         let f = fields();
         for bad in [
-            "{folder}",
             "{date-seq}",
             "{lens}",
+            "{folder:x}",
             "{name:x}",
             "{camera:short}",
             "{seq:}",
@@ -711,6 +808,87 @@ mod tests {
         );
     }
 
+    /// `{title}` is the frame's title, an export's token alone, and
+    /// the file's name for a frame with none.
+    #[test]
+    fn the_title_token_is_the_title_or_the_file_s_name() {
+        let titled = |title: &str| Fields {
+            title: title.into(),
+            ..fields()
+        };
+        let stem = |p: &str, title: &str| export_stem(p, &titled(title), 1).unwrap();
+        assert_eq!(stem("{title}", "Dusk"), "Dusk");
+        assert_eq!(stem("{date}_{title}", " Dusk "), "2026-09-04_Dusk");
+        // A title is text: it makes no folder, and is made safe.
+        assert_eq!(stem("{title}", "Day 1/2: dusk?"), "Day 1_2_ dusk_");
+        assert_eq!(stem("{title}", "{name}"), "{name}");
+
+        // None, or none a file can be named: the file's name.
+        for none in ["", "  ", "..."] {
+            assert_eq!(stem("{title}", none), "IMG_0042");
+            assert_eq!(stem("{date}_{title}", none), "2026-09-04_IMG_0042");
+            assert_eq!(stem("Trip {title}", none), "Trip IMG_0042");
+            assert_eq!(stem("{yyyy}/{title}", none), "2026/IMG_0042");
+            // A pattern with both has it twice.
+            assert_eq!(stem("{title}-{name}", none), "IMG_0042-IMG_0042");
+        }
+        // A pattern that names nothing for a titled frame still does.
+        assert_eq!(
+            export_stem("{title}/", &titled("Dusk"), 1),
+            Err(PatternError::Empty)
+        );
+        assert_eq!(
+            expand("{title}", &titled("Dusk")),
+            Err(PatternError::Unknown("title".into()))
+        );
+    }
+
+    /// A long title gives way to the rest of the name, which tells
+    /// frames apart, and is cut between characters.
+    #[test]
+    fn a_long_title_is_cut_and_not_what_follows_it() {
+        let stem = |p: &str, title: &str| {
+            let f = Fields {
+                title: title.into(),
+                ..fields()
+            };
+            export_stem(p, &f, 1).unwrap()
+        };
+        let long = "x".repeat(300);
+        assert_eq!(stem("{title}", &long), "x".repeat(LONGEST));
+        let kept = |tail: &str| format!("{}{tail}", "x".repeat(LONGEST - tail.len()));
+        assert_eq!(stem("{title}_{name}", &long), kept("_IMG_0042"));
+        assert_eq!(stem("{title}_{seq:100}", &long), kept("_106"));
+        assert_eq!(
+            stem("{date}_{title}_{name}", &long),
+            format!("2026-09-04_{}_IMG_0042", "x".repeat(LONGEST - 20))
+        );
+        // One that just fits is whole.
+        let fits = "x".repeat(LONGEST - "_IMG_0042".len());
+        assert_eq!(stem("{title}_{name}", &fits), format!("{fits}_IMG_0042"));
+
+        // Three bytes a character: none is halved.
+        let wide = stem("{title}_{name}", &"夕".repeat(100));
+        assert_eq!(wide, format!("{}_IMG_0042", "夕".repeat(63)));
+        // No space is left before what follows.
+        let spaced = format!("{} {}", "x".repeat(190), "y".repeat(50));
+        let spaced = stem("{title}_{name}", &spaced);
+        assert_eq!(spaced, format!("{}_IMG_0042", "x".repeat(190)));
+
+        // Twice in a name, and in a folder: each level is within it.
+        let twice = stem("{title}-{title}-{name}", &long);
+        assert!(twice.len() <= LONGEST && twice.ends_with("-IMG_0042"));
+        let folder = stem("{title} {yyyy}/{title}-{name}", &long);
+        let (dir, name) = folder.split_once('/').unwrap();
+        assert!(dir.len() <= LONGEST && dir.ends_with(" 2026"), "{dir}");
+        assert!(name.len() <= LONGEST && name.ends_with("-IMG_0042"));
+
+        // The pattern's own text too long: the title keeps its start.
+        let text = "t".repeat(LONGEST + 50);
+        let stuck = stem(&format!("{{title}}{text}"), "Dusk");
+        assert!(stuck.len() == LONGEST && stuck.starts_with("D"), "{stuck}");
+    }
+
     /// `{folder}` makes the source's folders again under the Folders
     /// pattern, a level a level, and nothing for a frame in the source
     /// itself; in a name its levels are joined by `_`.
@@ -778,6 +956,60 @@ mod tests {
             ..fields()
         };
         assert_eq!(folders("{folder}", &up).unwrap(), ["x", "y"]);
+    }
+
+    /// In an export's one pattern, `{folder}` makes the folders again
+    /// ahead of a separator, and in the file's own name joins its levels
+    /// by `_`; for a frame in the root itself it is nothing.
+    #[test]
+    fn an_export_s_folder_token_makes_folders_ahead_of_a_separator() {
+        let stem = |folder: &str, pattern: &str| {
+            let f = Fields {
+                folder: folder.into(),
+                ..fields()
+            };
+            export_stem(pattern, &f, 1)
+        };
+        let deep = "Travel/2024/Corsica";
+        for (pattern, want) in [
+            ("{folder}/{name}", "Travel/2024/Corsica/IMG_0042"),
+            ("{folder}\\{name}", "Travel/2024/Corsica/IMG_0042"),
+            ("web/{folder}/{name}", "web/Travel/2024/Corsica/IMG_0042"),
+            ("{folder}/web/{name}", "Travel/2024/Corsica/web/IMG_0042"),
+            ("{folder} web/{name}", "Travel/2024/Corsica web/IMG_0042"),
+            ("{folder}", "Travel_2024_Corsica"),
+            ("{folder}-{name}", "Travel_2024_Corsica-IMG_0042"),
+            (
+                "{yyyy}/{folder}-{name}",
+                "2026/Travel_2024_Corsica-IMG_0042",
+            ),
+            // The `/` inside a token is none of the pattern's.
+            ("{folder} {date:%Y/%m}", "Travel_2024_Corsica 2026_09"),
+        ] {
+            assert_eq!(stem(deep, pattern).as_deref(), Ok(want), "{pattern}");
+        }
+        // In the root itself, the separator beside it goes too.
+        assert_eq!(stem("", "{folder}/{name}").as_deref(), Ok("IMG_0042"));
+        assert_eq!(
+            stem("", "web/{folder}/{name}").as_deref(),
+            Ok("web/IMG_0042")
+        );
+        assert_eq!(stem("", "{folder}"), Err(PatternError::Empty));
+        // Each level made safe, and none climbs out.
+        assert_eq!(
+            stem("a:b/../CON/back\\slash", "{folder}/{name}").as_deref(),
+            Ok("a_b/_CON/back_slash/IMG_0042")
+        );
+    }
+
+    #[test]
+    fn a_folder_is_named_by_its_levels_under_the_base() {
+        let base = Path::new("/photos");
+        assert_eq!(folder_under(base, Path::new("/photos/a/b/X.CR3")), "a/b");
+        assert_eq!(folder_under(base, Path::new("/photos/X.CR3")), "");
+        assert_eq!(folder_under(base, Path::new("/photos2/a/X.CR3")), "");
+        assert_eq!(levels_under(base, base).as_deref(), Some(""));
+        assert_eq!(levels_under(base, Path::new("/photos2/a")), None);
     }
 
     #[test]

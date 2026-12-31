@@ -38,6 +38,8 @@ unicode-script = "0.5"
 # crate's encoder takes no XMP; its `webp` feature, the decoder too,
 # stays off, so no WebP is read as a picture.
 image-webp = "0.2"
+# The JPEG XL export, lossy and lossless.
+jixel.workspace = true
 
 [features]
 # The test helpers the editor's own tests share with these (a camera
@@ -54,3 +56,5 @@ greycard-core = { path = "../greycard-core", features = ["testing"] }
 image = { workspace = true, features = ["webp"] }
 # The TIFF exports' directories read back, tag by tag.
 rawler.workspace = true
+# The Film section's grain, measured by the grain quality harness.
+greycard-film = { path = "../greycard-film" }

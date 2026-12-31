@@ -20,12 +20,12 @@ it:
 | **Vector** | the colors on a wheel: grey in the middle, stronger color further out, with a line where skin tones fall and 75% saturation targets for the six Rec.709 hues (**R**, **Mg**, **B**, **Cy**, **G**, **Yl**); the **1× / 2×** button in the corner zooms in on the weaker colors, hiding the targets and leaving out colors too strong to fit |
 
 The scope you pick is remembered. The histogram also shows behind the
-curve in **CURVES**, on the Develop tab and in a mask.
+curve in **CURVES**, on the Edit tab and in a mask.
 
-In Cull on the **Camera JPEG**, the scopes read the picture on screen,
-not a develop: the camera's JPEG, or a version's own picture when you
-compare versions. In a compare they read the frame you chose. The
-pointer's readout, the clipping squares, and **Selection** are the
+In the Loupe on the **Camera JPEG**, the scopes read the picture on
+screen, not a develop: the camera's JPEG, or a version's own picture
+when you compare versions. In Compare they read the selected frame. The
+pointer's readout, the clipping squares, and **Mask** are the
 develop's, and are not there.
 
 Point at the picture and the scope shows that spot. Its levels, 0 to
@@ -37,15 +37,27 @@ so you can rest the pointer on a cheek and see it against the skin
 line. The readout is of a small area around the pointer as the
 scopes see it, not of one pixel at 1:1.
 
-With **Selection** on, a spot outside the mask is not counted on the
+With **Mask** on, a spot outside the mask is not counted on the
 scope, so its marks show faded and its numbers dimmed: rest the
 pointer on the background with a skin mask chosen to see where it
 falls against the skin.
 
 The scopes read the picture as it will be written, in the color space
-set in the export sheet, not the camera's raw data. For Adobe RGB
+set in the Export menu, not the camera's raw data. For Adobe RGB
 they read the value on the sRGB curve, not the file's own gamma, so
 the clipping ends are the same and the shadows read differently.
+
+### Dragging the histogram
+
+In Develop's Edit tab, drag left or right on the **RGB** histogram to
+adjust the tone zone under the pointer. From left to right, the zones
+are **Blacks**, **Shadows**, **Exposure**, **Highlights**, and
+**Whites**. Hovering highlights the active zone and shows its name and
+value at the bottom left. The matching slider in LIGHT updates live,
+each drag records a single history step, and holding **Alt** (**Option**
+on a Mac) shows the clipping preview for that zone. Hold **Shift**
+while dragging to move the zone a tenth as far, like a slider.
+Histogram dragging is inactive while LIGHT is off or a mask is selected.
 
 ### Pinned RGB readouts
 
@@ -57,17 +69,17 @@ between **Show L only** and **Show RGB and L**, remove it, or remove
 them all. The display choice also applies to new readouts and lasts
 until you quit the app. A tool's handles come first where they overlap a readout, and in the
 split view a readout hides while it is on the Original half. Readouts are temporary and go away when you
-open another photo.
+open another frame.
 
 The values use the same small area of the scopes' reduced analysis
-picture as the pointer readout, including **Selection** when it is on.
+picture as the pointer readout, including **Mask** when it is on.
 They are approximate, not measurements of individual full-resolution
 pixels. They use the export color space and the same L (Rec.709 luma)
 as the scopes, even when that color space is not Rec.709.
 
-### Reading one mask: Selection
+### The scopes for one mask
 
-**Selection**, beside the scope choices, makes every scope count only
+**Mask**, beside the scope choices, makes every scope count only
 the pixels in the chosen mask. On a skin mask, **Vector** shows the
 skin alone against the skin line; on a face mask, **Wave** shows the
 face's level without the background over it.
@@ -95,7 +107,21 @@ saturated one at the edge of the output space.
 
 The lamps say what the exported file will clip after the tone curve,
 not what the camera's sensor clipped. The painted warning always
-covers the whole frame, even with **Selection** on.
+covers the whole frame, even with **Mask** on.
+
+### Per-channel clipping preview
+
+Hold **Alt** (**Option** on a Mac) while dragging a tone slider,
+**Dehaze**, or the RGB histogram to isolate clipped channels:
+
+| Dragging | Background | Clipped pixels |
+|---|---|---|
+| **Exposure**, **Highlights**, **Whites** | black | channels at 255: white when all three clip; red, green, or blue for one channel; yellow, magenta, or cyan for two |
+| **Shadows**, **Blacks**, **Dehaze** | white | channels at 0: black when all three clip; cyan, magenta, or yellow when red, green, or blue alone clips; blue, green, or red for two |
+
+A colored pixel still has unclipped detail in at least one channel,
+which is normal in saturated areas. Releasing Alt or the mouse button
+restores the normal view.
 
 ## Focus peaking
 
@@ -116,7 +142,7 @@ parts' pixels. The choice is remembered.
 
 A soft proof shows how the picture will look in a narrower color
 space, or on a printer, before you export. Press **S**, or use the
-switch on **SOFT PROOF** at the end of the **Develop** tab.
+switch on **SOFT PROOF**, near the end of the **Edit** tab.
 
 - **sRGB**, **Display P3**, **Rec.2020**, **Adobe RGB** or **File**: the space to
   proof against. **File** takes an ICC profile, such as a printer's,
@@ -144,7 +170,7 @@ profile changes.
 
 | Choice | Use it when |
 |---|---|
-| **System** | to use the profile your system has for the monitor; with several monitors, pick yours below |
+| **System** | to use the profile your system has for the monitor the window is on; with several monitors, pick one below to hold it, or turn **Follow the window** back on |
 | **sRGB** | your monitor is an ordinary sRGB screen |
 | **Adobe RGB**, **Display P3** | your monitor is set to emulate that space in its own menu |
 | **File** | you have an ICC profile for the monitor, from a calibrator or its maker; pick it with **Choose...** |

@@ -11,6 +11,20 @@ on, and the develop stage by stage. The why behind every decision is
 in `docs/notes.md`, one numbered section a decision. Building is in
 `docs/building.md`.
 
+New to the project? Issues labeled [good first
+issue](https://github.com/jessolmstead/greycard/labels/good%20first%20issue)
+are small, wanted, and need no camera files or special hardware.
+Issues labeled [help
+wanted](https://github.com/jessolmstead/greycard/labels/help%20wanted)
+are larger and need an owner. Each one says where to start and what
+done looks like.
+
+Comment on an issue before you begin and I'll assign it to you, so
+two people don't do the same one. An issue with an assignee is taken;
+so is anything with an open pull request. If a claim goes quiet for
+two weeks I'll free it up, so say so if you need longer, and if you
+can't get to it after all, just say so.
+
 ## Talk before you build
 
 A fix needs no ceremony: open the pull request. A feature or a
@@ -52,15 +66,30 @@ for and not yet decided, and an item there is not a yes.
 ## A pull request
 
 One fix or one feature a pull request: two fixes are two, so one can
-merge while the other is discussed. One commit carries the code and
-its notes section. The subject is short and imperative; the body says
-why.
+merge while the other is discussed.
+
+It lands as one commit, the code and its notes section together: I
+squash the branch at the merge. So the branch needs no tidying, and
+its commits can show the work as it went. I write the final message
+from the pull request's title and description, and drop the working
+lines. Keep the title short and imperative, and say why in the
+description.
+
+After a review, add new commits on top, with no squashing or
+rewording, so I can read only what changed. Keep up with master by
+merging it in, not by rebasing: I sometimes add a commit to a
+contributor's branch, and a rebase can lose it. Leave GitHub's "Allow
+edits from maintainers" on, so that I can.
 
 A fix brings a test that fails without it, and says how the bug is
 reached: the steps, or the input. A change nothing can reach today
 (a guard, a tidy) says so, and why it is worth carrying. For anything
 on the GPU, say which card and backend it ran on; I run it on mine
 before it merges.
+
+UI changes need before and after screenshots. Add a short video when
+the change is about motion or timing. Upload them to the pull
+request. Do not commit them.
 
 The note goes in as `docs/notes/<slug>.md`, with no number in its
 name or its title. The changelog lines for a tester go in the pull
@@ -70,6 +99,13 @@ request would edit the same lines of them, and two would pick the
 same next number. At the
 merge I number the note, add its index line, place the changelog
 lines under the version, and take the roadmap line off.
+
+A setting that an older build would drop, or would show as another
+picture, needs a level in `crates/greycard-edit/src/levels.rs`. Take
+the one after `KNOWN`, as a placeholder: other open pull requests may
+hold the same one, and I settle it at the merge. Try your build on
+copies. Once another setting has that number, greycard drops yours
+when it saves.
 
 ## License and origin
 

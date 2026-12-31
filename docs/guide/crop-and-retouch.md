@@ -4,7 +4,7 @@ The **Crop** tab frames the picture: crop, straighten, turn and
 correct perspective. The **Retouch** tab removes dust, blemishes and
 small distractions. Both work on one frame at a time. Sync and paste
 copy the crop and the straighten to other frames only when **Crop** is
-checked on their sheet, and never the turns, the perspective, or the
+checked on their menu, and never the turns, the perspective, or the
 retouch.
 
 ## The Crop tab
@@ -23,18 +23,24 @@ arrow in a section's header puts back that section alone.
    spiral and the triangles. The choice is the editor's, not the
    picture's.
 2. Adjust the crop:
-   - Drag a corner or an edge to resize it.
+   - Drag a corner or an edge, or just outside one, to resize it.
    - Drag inside the rectangle to move it.
-   - Drag anywhere outside the rectangle to turn the picture about the
-     crop's center, as the **Angle** slider does; hold **Shift** to
-     turn it finer.
+   - Drag on the shaded part of the picture to draw a new crop from
+     where you press.
+   - Drag outside the picture, on the canvas around it, to turn the
+     picture about the crop's center, as the **Angle** slider does;
+     hold **Shift** to turn it finer. When you are zoomed in so far
+     that no canvas shows, use **Angle** or **Level**, or zoom out.
    - Click **Draw**, then drag anywhere on the picture, inside the
-     crop too, to draw a new one from where you press. This is the way
-     to start over when the crop already fills the frame. Draw lets go
+     crop too, to draw a new one the same way. This is the way to
+     start over when the crop already fills the frame. Draw lets go
      after the one drag, or when you press Esc.
-   - Hold **Alt** as you drag, inside the rectangle or outside it,
-     to draw a new crop the same way. Some desktops keep Alt and a
-     drag for moving windows; use **Draw** there.
+   - Hold **Alt** as you drag, inside the rectangle too, to draw a
+     new crop without the button. Some desktops keep Alt and a drag
+     for moving windows; use **Draw** there.
+   - To move the picture, zoom in with the mouse wheel, then hold
+     **Space** and drag, or drag with the middle button. The crop
+     stays as it is.
 3. Click **Done**, press Esc, or switch to another tab. The picture
    shows cropped. With **Draw**, **Level**, or a guide in hand, the
    first Esc puts it down and the next leaves the crop.
@@ -58,27 +64,36 @@ from one session to the next, and **Free** at any shape. A frame you
 have cropped keeps its own crop and aspect, and **Reset all** puts a
 frame back to no crop.
 
-**Portrait** means the crop is tall: on, 3:2 becomes 2:3. It reads
-the same way under **Original**, a ratio and **Custom**, so on a photo
-shot on end it is on for the frame's own shape. The row shows the ratio the
-crop holds, and the switch's hint says what a click makes it, such as
-"Stands 3:2 up as 2:3". Under **Free** the crop can be any shape, so
-the switch is greyed and does nothing.
-A square is the same either way up, so picking **1:1** turns the
-switch off and greys it too.
+The button beside **Aspect** turns the crop on end or lays it down: 3:2
+becomes 2:3, and back. Its icon is drawn in the shape the crop holds,
+and its words say what a click makes it, such as "Stands 3:2 up as
+2:3". It works the same way under **Original**, a ratio, and
+**Custom**. Under **Free** the crop can be any shape, and a square is
+the same either way up, so there the button is greyed.
 
 A ratio picked when the aspect was **Free** or **Original** starts the
-way the photo is: tall on a photo shot on end, wide otherwise. A ratio
-picked over another keeps the switch as you left it.
+way the frame is: tall on a frame shot on end, wide otherwise. A ratio
+picked over another stays the way up you left it.
 
-When you pick another ratio or turn **Portrait**, the crop takes the
-new shape around the same center and keeps about the same area, so
-turning **Portrait** twice gives back the crop you had. When you change
-the angle, the crop stays where it is if it still fits; if not, it
-shrinks to fit around the same center. While the **Angle** slider or
-one under **Perspective** moves, by drag, wheel, or key, a grid lies
-over the picture so a horizon or an edge can be brought level or
-upright against its lines; it goes when the slider rests.
+When you pick another ratio or turn the crop, it takes the new shape
+around the same center and keeps about the same area, so turning it
+twice gives back the crop you had. When you change the angle, the crop
+stays where it is if it still fits; if not, it shrinks to fit around the
+same center. While the **Angle** slider or one under **Perspective**
+moves, by drag, wheel, or key, a grid lies over the picture so a horizon
+or an edge can be brought level or upright against its lines; it goes
+when the slider rests.
+
+**Past the edge** lets the crop reach past the picture after a rotation
+or a perspective correction. What the picture does not cover is
+exported black.
+
+**Fill the corners**, under it, fills what the picture does not cover
+instead, with the same model as Fill. While you crop, or move a slider,
+the picture is mirrored into the corners; the fill is made when you are
+done. A thin corner of sky, grass, or wall fills well. A deep one
+can look soft. Where the fill cannot be made, because its model is not
+downloaded or memory is short, the corners stay black.
 
 ### Straightening
 
@@ -138,12 +153,13 @@ and from one side:
 3. Drag along two edges that should run straight across.
 
 This sets the angle, **Vertical**, **Horizontal**, and **Shear**
-together, so that all four lines run true. **Stretch** stays where you
-set it. The line at the top of the picture says which edge is wanted
-next. If the lines cannot be used, the status line says why and you can
-draw again; when only the second pair was at fault, the first is kept.
-A tilt past 40° stops there, and the pair that asked for it still leans
-a little.
+together, so that all four lines run true. The order does not matter:
+you can also go round a window's frame, one side after another.
+**Stretch** stays where you set it. The line at the top of the picture
+says what to draw, then asks for each next line. If the lines cannot be
+used, the status line says why and you can draw again; when only the
+last two were at fault, the first two are kept. A tilt past 40° stops
+there, and the pair that asked for it still leans a little.
 
 **Auto** finds the lines by itself: the long straight edges near
 upright and near level, such as a building's sides and its windows'
@@ -172,6 +188,21 @@ too tall for the building under it. Two more sliders put that right:
   bottom toward each other, drawing it out along one diagonal.
 
 A stretch does not undo the correction: lines it stood up stay up.
+
+**Desqueeze** is for pictures shot with an anamorphic lens, which come
+out of the camera squeezed along the frame's long side. Pick the
+squeeze your lens is named by (**1.33×**, **1.5×**, **1.8×**, or
+**2×**), or **Custom** and type it, from 1 to 3. The picture is made
+exactly that much longer and its short side stays as it is: a 6000 ×
+4000 frame at 1.33× exports at 7980 × 4000. A frame shot upright is made
+taller instead. The crop, the masks, and the retouching stay where they
+are on the picture, and a crop with a fixed aspect is fitted to that
+aspect again. **Off** shows the frame as the camera recorded it.
+
+**Desqueeze** is copied with **Lens** in a paste, a sync, or a preset,
+since it belongs to the lens and not to the framing. A paste or a sync
+from a frame at **Off** turns it off; a preset saved at **Off** leaves
+each frame's own.
 
 Correcting perspective leaves empty corners. Crop them away
 afterward.
@@ -307,8 +338,8 @@ the list say what makes it:
   rougher on large areas. It is a further 390 MB beside the remove.
 - **Best** runs the generative remove in full, 25 steps.
 
-The choice changes the Fill chosen and is kept for the next one, and the
-Settings sheet's Editing category has it too. Before you choose, it is
+The choice changes the Fill chosen and is kept for the next one, and
+**Settings** has it too, under **Editing**. Before you choose, it is
 Best, or Fast on a machine whose GPU shares its memory, where Best takes
 a minute on a recent Mac and up to four on an M1, and Fast a quarter of
 that; the first fill after a launch adds the model's load, a minute or
@@ -339,7 +370,7 @@ Open RAIL++-M license, offered once the first time you choose **Fill**
 with LaMa in hand. **Not now** keeps LaMa. A fill it made opens on a
 machine without it, or without a GPU, left as it was.
 
-Every fill takes on the photo's grain, measured around the area, so
+Every fill takes on the picture's grain, measured around the area, so
 it does not stand out as a smooth patch.
 
 A frame with several generative fills to make shows its picture as

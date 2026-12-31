@@ -146,6 +146,7 @@ pub(crate) fn reset_section(
             g.aspect = o.aspect;
             g.portrait = o.portrait;
             g.past_edge = o.past_edge;
+            g.fill_edge = o.fill_edge;
         }
         // The quarter turns and the mirror taken back by the very moves
         // that made them, which carry the crop and the keystone with
@@ -160,8 +161,8 @@ pub(crate) fn reset_section(
             back.angle = o.angle;
             *g = back;
         }
-        // What a new edit has, no keystone, stretch, or shear and the
-        // strength at full, reads the same whichever way the picture
+        // What a new edit has, no keystone, stretch, shear, or desqueeze
+        // and the strength at full, reads the same whichever way the picture
         // is turned.
         "perspective" => {
             g.vertical = o.vertical;
@@ -169,6 +170,7 @@ pub(crate) fn reset_section(
             g.stretch = o.stretch;
             g.shear = o.shear;
             g.strength = o.strength;
+            g.desqueeze = o.desqueeze;
         }
         _ => return false,
     }
@@ -176,8 +178,8 @@ pub(crate) fn reset_section(
 }
 
 /// Whether section `name` of `edit` stands where [`reset_section`]
-/// would put it: nothing for its reset to do. True for a section with
-/// no reset there.
+/// would put it, or, for the film, where it renders as there: nothing
+/// for its reset to do. True for a section with no reset there.
 pub(crate) fn section_at_reset(
     edit: &Edit,
     original: &Edit,
@@ -208,7 +210,7 @@ pub(crate) fn section_at_reset(
         "white-balance" => edit.white_balance == original.white_balance,
         "camera" => edit.camera == original.camera,
         "light" => edit.light == original.light && edit.display_curve == original.display_curve,
-        "film" => edit.film == original.film,
+        "film" => crate::panel::film::stands_as(&edit.film, &original.film),
         "color" => edit.color == original.color,
         "curves" => edit.curves == original.curves,
         "mixer" => edit.mixer == original.mixer,
@@ -237,6 +239,7 @@ pub(crate) fn section_at_reset(
                 && g.aspect == o.aspect
                 && g.portrait == o.portrait
                 && g.past_edge == o.past_edge
+                && g.fill_edge == o.fill_edge
         }
         "rotate" => g.turns == o.turns && g.flip == o.flip && g.angle == o.angle,
         "perspective" => {
@@ -245,6 +248,7 @@ pub(crate) fn section_at_reset(
                 && g.stretch == o.stretch
                 && g.shear == o.shear
                 && g.strength == o.strength
+                && g.desqueeze == o.desqueeze
         }
         _ => true,
     }
@@ -405,6 +409,10 @@ pub(crate) fn reset_on_screen(st: &mut State, app: &App, worker: &Worker, name: 
     }
     tracing::info!("section reset: {name}");
     st.develop.status_kept = None;
+    // Another section's reset is a control of that section.
+    if name != "curves" {
+        crate::panel::curve::put_dropper_down(st, app);
+    }
     take_current(st, app, worker);
 }
 

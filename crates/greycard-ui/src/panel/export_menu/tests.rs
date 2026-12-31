@@ -75,6 +75,14 @@ fn preset(name: &str, sheet: Sheet) -> ExportPreset {
     }
 }
 
+/// A sheet that asks the menu for its folder.
+fn in_folder() -> Sheet {
+    Sheet {
+        place: crate::sheet::IN_FOLDER.into(),
+        ..Sheet::default()
+    }
+}
+
 /// Five presets, as the design's example has them.
 fn five() -> Vec<ExportPreset> {
     vec![
@@ -84,7 +92,7 @@ fn five() -> Vec<ExportPreset> {
                 size: "2048".into(),
                 mark: MARK_TEXT.into(),
                 mark_text: "me".into(),
-                ..Sheet::default()
+                ..in_folder()
             },
         ),
         preset(
@@ -93,7 +101,8 @@ fn five() -> Vec<ExportPreset> {
                 quality: 85.0,
                 size: "1024".into(),
                 subfolder: "proofs".into(),
-                ..Sheet::default()
+                place: crate::sheet::BESIDE.into(),
+                ..in_folder()
             },
         ),
         preset(
@@ -101,7 +110,7 @@ fn five() -> Vec<ExportPreset> {
             Sheet {
                 format: "TIFF 16-bit".into(),
                 border: true,
-                ..Sheet::default()
+                ..in_folder()
             },
         ),
         preset(
@@ -109,7 +118,7 @@ fn five() -> Vec<ExportPreset> {
             Sheet {
                 format: "TIFF 16-bit".into(),
                 space: "Adobe RGB".into(),
-                ..Sheet::default()
+                ..in_folder()
             },
         ),
         preset(
@@ -118,7 +127,7 @@ fn five() -> Vec<ExportPreset> {
                 quality: 90.0,
                 size: "Custom".into(),
                 custom: "1080".into(),
-                ..Sheet::default()
+                ..in_folder()
             },
         ),
     ]
@@ -209,7 +218,7 @@ fn the_button_is_dimmed_when_no_export_can_start() {
     assert_eq!(button(&app).accessible_enabled(), Some(true));
     app.set_culling(true);
     settle(&app);
-    assert_eq!(button(&app).accessible_enabled(), Some(false), "culling");
+    assert_eq!(button(&app).accessible_enabled(), Some(true), "culling");
     app.set_culling(false);
     settle(&app);
 
@@ -228,6 +237,125 @@ fn the_button_is_dimmed_when_no_export_can_start() {
     assert!(rows(&app).is_empty(), "closed when button dims");
 }
 
+/// The set now under way, once every frame of it is written whole: a
+/// file is there before all of it is ([`wait_for`]), and is read here.
+fn exported(state: &Rc<Shared>, frames: usize) {
+    let set = state.borrow().work.exporting.clone().expect("the set");
+    assert_eq!(set.total, frames);
+    let start = Instant::now();
+    loop {
+        let t = set.tally();
+        assert!(t.failed.is_empty(), "{:?}", t.failed);
+        if t.exported == frames {
+            return;
+        }
+        assert!(start.elapsed() < Duration::from_secs(60), "{t:?}");
+        std::thread::sleep(Duration::from_millis(10));
+    }
+}
+
+/// The mean of the picture at `file`, 0 to 255.
+fn mean(file: &Path) -> f64 {
+    let picture = image::open(file).unwrap().to_rgb8();
+    let sum: u64 = picture.as_raw().iter().map(|&v| u64::from(v)).sum();
+    sum as f64 / picture.as_raw().len() as f64
+}
+
+/// Export from the Loupe on the camera's JPEG, from Compare, and from
+/// the grid gone back to from there: the button and Ctrl+E work in each,
+/// and what is written is the frame the selection is on, under its own
+/// saved edit. The panel, which holds the frame developed last, has no
+/// say.
+#[test]
+fn export_works_in_the_loupe_in_compare_and_back_in_the_grid() {
+    let app = crate::testing::window(3);
+    let dir = crate::testing::scratch_dir("export-menu-culling");
+    let files: Vec<PathBuf> = ["bright.png", "dark.png", "middle.png"]
+        .iter()
+        .map(|n| dir.join("shoot").join(n))
+        .collect();
+    files.iter().for_each(|f| picture(f));
+    let out = dir.join("out");
+    std::fs::create_dir_all(&out).unwrap();
+    let file = dir.join("greycard").join("settings.json");
+    settings::Settings {
+        exported: true,
+        ..settings::Settings::default()
+    }
+    .save_to(&file);
+    let (state, _worker) = crate::testing::state_for(&app, files);
+    {
+        let mut st = state.borrow_mut();
+        st.window.settings_file = Some(file);
+        st.work.export_last_folder = Some(out.clone());
+        app.set_export_place(crate::sheet::IN_FOLDER.into());
+        for (sidecar, exposure) in st.sidecars.iter_mut().zip([3.0, -5.0, -1.0]) {
+            let mut edit = sidecar.current().clone();
+            edit.light.exposure = exposure;
+            sidecar.record(edit);
+        }
+    }
+    app.set_export_format("PNG".into());
+    // The bright frame developed, its edit on the panel.
+    app.invoke_select(0);
+    app.set_busy(false);
+    settle(&app);
+    assert_eq!(app.get_exposure(), 3.0);
+
+    // Into the Loupe on the camera's JPEG, and on to the dark frame.
+    crate::testing::open_loupe(&app);
+    app.invoke_select(1);
+    settle(&app);
+    assert_eq!(state.borrow().current, Some(1));
+    assert_eq!(app.get_exposure(), 3.0, "the panel is the bright one's");
+    let (dark, middle) = (0.0..40.0, 40.0..100.0);
+    let export = |frame: usize, name: &str, of: &std::ops::Range<f64>, place: &str| {
+        assert!(app.get_culling(), "{place}: the camera's JPEG");
+        assert!(!app.get_busy(), "{place}");
+        assert_eq!(state.borrow().current, Some(frame), "{place}");
+        assert_eq!(button(&app).accessible_enabled(), Some(true), "{place}");
+        crate::testing::press_ctrl(&app, "e");
+        exported(&state, 1);
+        let mean = mean(&out.join(name));
+        assert!(of.contains(&mean), "{place}: its own edit's, not {mean}");
+        set_over(&app, &state);
+        settle(&app);
+    };
+    assert!(!app.get_grid_open());
+    export(1, "dark.png", &dark, "the Loupe");
+
+    press(&app, "r");
+    settle(&app);
+    assert_eq!(app.get_library_view(), "compare");
+    // Compare opens the candidate, the frame after the pinned one: it
+    // is what goes, under its own edit and neither of the others'.
+    export(2, "middle.png", &middle, "Compare as it opens");
+    // Back to the pinned dark frame.
+    press(&app, "\\");
+    settle(&app);
+    export(1, "dark-1.png", &dark, "Compare, the pinned frame");
+
+    press(&app, "g");
+    settle(&app);
+    assert!(app.get_grid_open());
+    export(1, "dark-2.png", &dark, "the grid");
+
+    // Both frames chosen there: each under its own.
+    state.borrow_mut().views.picked = vec![0, 1];
+    crate::testing::press_ctrl(&app, "e");
+    exported(&state, 2);
+    assert!(mean(&out.join("bright.png")) > 120.0);
+    assert!(dark.contains(&mean(&out.join("dark-3.png"))));
+    set_over(&app, &state);
+
+    // The menu and the dialog's own key open there too.
+    open(&app);
+    assert!(!rows(&app).is_empty(), "the menu");
+    pick(&app, "dialog");
+    assert!(app.get_export_open(), "the dialog");
+    crate::testing::remove_scratch(state, &dir);
+}
+
 #[test]
 fn the_menu_lists_its_rows_for_each_state() {
     let app = crate::testing::window(3);
@@ -240,6 +368,7 @@ fn the_menu_lists_its_rows_for_each_state() {
         st.current = Some(0);
         st.window.settings_file = Some(file.clone());
         st.work.export_last_folder = Some(dir.join("web"));
+        app.set_export_place(crate::sheet::IN_FOLDER.into());
     }
     app.set_selected(0);
     settle(&app);
@@ -379,6 +508,15 @@ fn the_menu_lists_its_rows_for_each_state() {
     show_presets_picker(&app, &all, Some("Web 2048"));
     app.set_export_subfolder("small".into());
     open(&app);
+    let into = Path::new("web").join("small");
+    assert_eq!(
+        line(&app, "last"),
+        format!("JPEG, quality 70 · 2048 px · {}", into.display())
+    );
+    press(&app, Key::Escape);
+    settle(&app);
+    app.set_export_place(crate::sheet::BESIDE.into());
+    open(&app);
     assert_eq!(
         line(&app, "last"),
         "JPEG, quality 70 · 2048 px · small, next to each original"
@@ -407,6 +545,7 @@ fn the_two_commands_do_what_their_keys_do() {
     let dir = crate::testing::scratch_dir("export-menu-commands");
     let (state, file, out) = with_a_picture(&app, &dir);
     state.borrow_mut().work.export_last_folder = Some(out.clone());
+    app.set_export_place(crate::sheet::IN_FOLDER.into());
     settle(&app);
 
     open(&app);
@@ -508,6 +647,7 @@ fn a_chooser_canceled_exports_nothing() {
     let (state, file, out) = with_a_picture(&app, &dir);
     state.borrow_mut().work.export_presets = five();
     state.borrow_mut().work.export_last_folder = Some(out.clone());
+    app.set_export_place(crate::sheet::IN_FOLDER.into());
     settle(&app);
     for row in ["small", "full", "preset:Archive"] {
         // No answer set: the chooser is canceled.
@@ -650,6 +790,65 @@ fn a_preset_exports_and_goes_first_among_the_recent() {
     crate::testing::remove_scratch(state, &dir);
 }
 
+/// A preset whose subfolder is made in the Output folder asks for that
+/// folder first, as one with no subfolder does, and exports into the
+/// subfolder there.
+#[test]
+fn a_preset_with_a_subfolder_in_the_output_folder_asks_for_the_folder() {
+    let app = crate::testing::window(1);
+    let dir = crate::testing::scratch_dir("export-menu-sub-in-folder");
+    let (state, _file, out) = with_a_picture(&app, &dir);
+    let sheet = Sheet {
+        subfolder: "proofs".into(),
+        place: crate::sheet::IN_FOLDER.into(),
+        ..Sheet::default()
+    };
+    state.borrow_mut().work.export_presets = vec![preset("Proofs", sheet.clone())];
+    settle(&app);
+    CHOSEN.with(|c| *c.borrow_mut() = Some(Some(out.clone())));
+    open(&app);
+    assert_eq!(
+        line(&app, "preset:Proofs"),
+        "JPEG, quality 92 · Full size · proofs, in the Output folder"
+    );
+    pick(&app, "preset:Proofs");
+    assert_eq!(
+        ASKED.with(|a| a.borrow_mut().take()),
+        Some(dir.join("shoot"))
+    );
+    wait_for(&out.join("proofs").join("frame.jpg"));
+    set_over(&app, &state);
+    assert!(!dir.join("shoot").join("proofs").exists());
+
+    // Presets from before the place was kept: with no subfolder the
+    // folder is asked for still, and with one it is beside each original.
+    let old = |json: &str| serde_json::from_str::<Sheet>(json).unwrap();
+    state.borrow_mut().work.export_presets = vec![
+        preset("Old", old("{}")),
+        preset("Old web", old(r#"{"export_subfolder":"web"}"#)),
+        preset("Beside", Sheet::default()),
+    ];
+    open(&app);
+    assert_eq!(line(&app, "preset:Old"), "JPEG, quality 92 · Full size");
+    assert_eq!(
+        line(&app, "preset:Beside"),
+        "JPEG, quality 92 · Full size · Beside each original"
+    );
+    pick(&app, "preset:Old");
+    assert_eq!(ASKED.with(|a| a.borrow_mut().take()), Some(out.clone()));
+    open(&app);
+    pick(&app, "preset:Old web");
+    assert!(ASKED.with(|a| a.borrow().is_none()), "no chooser");
+    wait_for(&dir.join("shoot").join("web").join("frame.jpg"));
+    set_over(&app, &state);
+
+    // The dialog on it: Ctrl+E's row names the folder and the subfolder.
+    show_sheet(&app, &sheet);
+    let (_, place) = super::last_line(&state.borrow(), &app);
+    assert_eq!(Path::new(&place), Path::new("out").join("proofs"));
+    crate::testing::remove_scratch(state, &dir);
+}
+
 /// A menu export refused, for its own settings or for the folder
 /// picked: said on the status bar, nothing written or remembered, and
 /// the dialog shut with its unsaved fields as they were, so Ctrl+E
@@ -669,7 +868,7 @@ fn a_menu_export_that_cannot_run_leaves_the_dialog_as_it_was() {
     let presets = vec![
         five().remove(3),
         preset("Signed", unmarked),
-        preset("Print", Sheet::default()),
+        preset("Print", in_folder()),
     ];
     state.borrow_mut().work.export_presets = presets.clone();
     // The dialog as the user left it, a preset edited since, after an
@@ -680,6 +879,7 @@ fn a_menu_export_that_cannot_run_leaves_the_dialog_as_it_was() {
     app.set_export_format("PNG".into());
     settings::Settings::change_at(&file, |s| s.exported = true);
     state.borrow_mut().work.export_last_folder = Some(out.clone());
+    app.set_export_place(crate::sheet::IN_FOLDER.into());
     settle(&app);
     let before = read_sheet(&app);
     let chosen = app.get_export_preset();
@@ -810,6 +1010,7 @@ fn the_keys_move_over_the_headings_and_open_more_presets() {
     let (state, _file, out) = with_a_picture(&app, &dir);
     state.borrow_mut().work.export_presets = five();
     state.borrow_mut().work.export_last_folder = Some(out.clone());
+    app.set_export_place(crate::sheet::IN_FOLDER.into());
     settle(&app);
 
     // Down past the title: Export...

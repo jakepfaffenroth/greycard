@@ -56,17 +56,16 @@ fn middle_of(raster: &Raster) -> Option<(f32, f32)> {
             }
         }
     }
-    (n > 0.0).then(|| {
-        (
-            (sx / n / w as f64) as f32,
-            (sy / n / h as f64) as f32 * raster.aspect,
-        )
-    })
+    (n > 0.0).then_some((
+        (sx / n / w as f64) as f32,
+        (sy / n / h as f64) as f32 * raster.aspect,
+    ))
 }
 
 /// Return the anchor position for component `c` of mask `id` in mask
-/// coordinates, or `None` for shapes without a spatial anchor (ranges or
-/// pending learned shapes), which [`show_pins`] places along the top edge.
+/// coordinates, or `None` for shapes without a spatial anchor (ranges, the
+/// whole frame, or pending learned shapes), which [`show_pins`] places
+/// along the top edge.
 fn place_of(st: &State, id: u64, c: usize, shape: &Shape) -> Option<(f32, f32)> {
     match shape {
         Shape::Linear { from, to, .. } => Some(((from[0] + to[0]) / 2.0, (from[1] + to[1]) / 2.0)),
@@ -75,9 +74,11 @@ fn place_of(st: &State, id: u64, c: usize, shape: &Shape) -> Option<(f32, f32)> 
             .iter()
             .find_map(|s| s.points.first())
             .map(|p| (p[0], p[1])),
-        Shape::Luminance { .. } | Shape::Color { .. } | Shape::Depth { .. } | Shape::Unknown => {
-            None
-        }
+        Shape::Luminance { .. }
+        | Shape::Color { .. }
+        | Shape::Depth { .. }
+        | Shape::FillFrame {}
+        | Shape::Unknown => None,
         Shape::Subject {}
         | Shape::Background {}
         | Shape::Sky { .. }
@@ -113,6 +114,7 @@ fn icon_of(shape: &Shape) -> PinIcon {
         Shape::Object { .. } => PinIcon::Object,
         Shape::Luminance { .. } => PinIcon::Luminance,
         Shape::Color { .. } => PinIcon::Color,
+        Shape::FillFrame {} => PinIcon::FillFrame,
         Shape::Part { .. } | Shape::Depth { .. } | Shape::Unknown => PinIcon::People,
     }
 }
@@ -149,7 +151,7 @@ pub(crate) fn show_pins(st: &State, app: &App, edit: &Edit) {
         });
     });
     let map = ViewMap::of(st, app);
-    let chosen = usize::try_from(app.get_component()).ok();
+    let chosen = super::chosen_row(app, &a.mask);
     let aspect = st.develop.source_size.1 as f32 / st.develop.source_size.0.max(1) as f32;
     let mut loose = 0;
     let pins: Vec<MaskPin> = a
@@ -172,7 +174,7 @@ pub(crate) fn show_pins(st: &State, app: &App, edit: &Edit) {
                 x,
                 y,
                 icon: icon_of(&part.shape),
-                label: crate::i18n::text(part.shape.name()).into(),
+                label: super::kind_said(&part.shape).into(),
                 chosen: Some(c) == chosen,
             }
         })

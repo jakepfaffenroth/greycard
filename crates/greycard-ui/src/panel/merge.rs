@@ -18,6 +18,9 @@
 //! session that writes no sidecars holds the merged file's edit in
 //! memory, as it holds an edit made there, until the window is closed.
 //!
+//! A selection of several brackets is a merge a bracket, one after
+//! another, or one merge of them all when that is asked ([`brackets`]).
+//!
 //! A merge that keeps its recipe and has its frames beside it is made
 //! again from the Noise section's row (the engine's `merge::again`), its
 //! frames denoised at the tier chosen there, on the same thread and
@@ -33,6 +36,7 @@ use std::rc::Rc;
 use crate::tr;
 use greycard_edit::{Edit, Learned, Line, Placement, Sidecar};
 use greycard_edit_io::on_disk::Fresh;
+use greycard_engine::merge::give::Editor;
 use greycard_engine::merge::{self, Options, Step, focus, pano};
 use greycard_library::collections::Reference;
 use slint::ComponentHandle;
@@ -42,13 +46,44 @@ use crate::panel::collections::frames_of;
 use crate::worker::Worker;
 use crate::{App, Shared, State};
 
-/// The merges asked and not yet run, and whether one is running.
-/// Shared by the window's thread and the merge's own; a test's are its
-/// thread's alone.
+mod brackets;
+pub(crate) use brackets::{Offer, offer, stop};
+
+/// The merges asked and not yet run, whether one is running, and the
+/// runs of many brackets among them. Shared by the window's thread and
+/// the merge's own; a test's are its thread's alone.
 #[derive(Default)]
 struct Queue {
     running: bool,
-    waiting: VecDeque<Job>,
+    waiting: VecDeque<Asked>,
+    runs: Vec<brackets::Run>,
+}
+
+/// A merge in the queue, and its place in a run of many brackets.
+struct Asked {
+    job: Job,
+    of: Option<brackets::Part>,
+}
+
+impl Asked {
+    /// The merge, with a hold of its own on the editor's memory (`lend`),
+    /// let go with it: one of a run asks as a merge alone does.
+    fn run(self, lend: &dyn Fn() -> Editor, said: &dyn Fn(String)) -> Done {
+        Done {
+            of: self.of,
+            ..self.job.run(lend(), said)
+        }
+    }
+}
+
+/// The next merge to run, once the one in hand is done: none leaves the
+/// queue at rest.
+fn next_asked() -> Option<Asked> {
+    with_queue(|q| {
+        let next = q.waiting.pop_front();
+        q.running = next.is_some();
+        next
+    })
 }
 
 #[cfg(not(test))]
@@ -93,11 +128,12 @@ impl Job {
     }
 
     /// The merge, on whatever thread runs it; `said` takes each
-    /// progress line.
-    fn run(self, said: &dyn Fn(String)) -> Done {
+    /// progress line, and `editor` lets go of its memory for one short of
+    /// it.
+    fn run(self, editor: Editor, said: &dyn Fn(String)) -> Done {
         match self {
-            Job::Merge(m) => m.run(said),
-            Job::Again(a) => a.run(said),
+            Job::Merge(m) => m.run(Some(editor), said),
+            Job::Again(a) => a.run(Some(editor), said),
         }
     }
 }
@@ -110,7 +146,7 @@ struct Merge {
     files: Vec<PathBuf>,
     /// Each frame's edit as the window holds it, where the window has
     /// read its sidecar; none for one read from disk on the thread.
-    edits: Vec<Option<Edit>>,
+    edits: Vec<Option<HeldEdit>>,
     /// Each frame the window holds whose masks wait on a shape nothing
     /// can measure (§724): its edit goes into no new file, so a merge
     /// whose file would start from it is refused.
@@ -146,7 +182,7 @@ struct Remerge {
 /// unturned. A line holding no state carries the frame's lift, read
 /// from its head as any read of it does, so the merge is the one an
 /// opened anchor gives.
-fn edit_on_disk(path: &Path, write_sidecars: bool, fresh: Fresh) -> anyhow::Result<Edit> {
+fn edit_on_disk(path: &Path, write_sidecars: bool, fresh: &Fresh) -> anyhow::Result<HeldEdit> {
     use greycard_edit_io::on_disk::Lift;
     let sidecar = if write_sidecars {
         greycard_edit_io::on_disk::read_edit_fresh(
@@ -159,10 +195,7 @@ fn edit_on_disk(path: &Path, write_sidecars: bool, fresh: Fresh) -> anyhow::Resu
     } else {
         greycard_edit_io::on_disk::fresh_sidecar_lifted(path, fresh, Lift::Read)
     };
-    match sidecar.ready() {
-        Some(edit) => Ok(edit.clone()),
-        None => Err(waits_on_shape(path)),
-    }
+    HeldEdit::of(&sidecar).ok_or_else(|| waits_on_shape(path))
 }
 
 /// Why a merge whose file would start from the frame at `path` was
@@ -183,6 +216,8 @@ struct Done {
     frames: usize,
     made: anyhow::Result<Made>,
     lands: Lands,
+    /// The run of many brackets it was one of.
+    of: Option<brackets::Part>,
 }
 
 /// Where what a merge made lands.
@@ -204,24 +239,41 @@ struct Made {
     /// Its content hash, for the stack; none when it would not read.
     hash: Option<String>,
     /// Its edit, when no sidecar was written for it.
-    edit: Option<Edit>,
+    edit: Option<HeldEdit>,
 }
 
 /// The frame menu's Merge to HDR, Merge to Panorama, or Merge to Focus
-/// stack: the frames chosen, each file once.
-pub(crate) fn ask(st: &mut State, app: &App, worker: &Worker, kind: Kind) {
-    let mut cells: Vec<usize> = Vec::new();
-    let mut seen = std::collections::HashSet::new();
-    for c in chosen_frames(st) {
-        let f = st.file_of(c);
-        if seen.insert(f) {
-            cells.push(c);
-        }
-    }
+/// stack: the frames chosen, each file once. A bracket's merge looks
+/// first for several brackets among them ([`brackets`]), unless they were
+/// asked as `one`.
+pub(crate) fn ask(st: &mut State, app: &App, worker: &Worker, kind: Kind, one: bool) {
+    let cells = chosen_files(st);
     if cells.len() < 2 {
-        app.set_status(tr!("select two frames or more to merge").into());
+        app.set_status(too_few().into());
         return;
     }
+    if kind == Kind::Hdr && brackets::ask(st, app, worker, &cells, one) {
+        return;
+    }
+    let job = Job::Merge(merge_of(st, app, kind, &cells));
+    queue(st, app, worker, job);
+}
+
+/// The cells of the frames chosen, one a file.
+fn chosen_files(st: &State) -> Vec<usize> {
+    let mut seen = std::collections::HashSet::new();
+    let mut cells = chosen_frames(st);
+    cells.retain(|&c| seen.insert(st.file_of(c)));
+    cells
+}
+
+/// The status line for a merge of fewer frames than one takes.
+fn too_few() -> String {
+    tr!("select two frames or more to merge")
+}
+
+/// The merge of the frames at `cells`, one cell a file.
+fn merge_of(st: &mut State, app: &App, kind: Kind, cells: &[usize]) -> Merge {
     let files: Vec<PathBuf> = cells
         .iter()
         .map(|&c| st.files[st.file_of(c)].clone())
@@ -233,25 +285,19 @@ pub(crate) fn ask(st: &mut State, app: &App, worker: &Worker, kind: Kind) {
     // shape is shown by it (§724); one that still waits gives no edit,
     // and the merge refuses it only if its edit is the one the new file
     // starts from, which the thread finds.
-    for &c in &cells {
+    for &c in cells {
         if crate::rows::file_is_loaded(st, st.file_of(c)) {
             crate::panel::browser::migrate_frame(st, c);
         }
     }
     crate::panel::browser::panel_settled(st, app);
-    fn held(st: &State, c: usize) -> Option<&greycard_edit::Sidecar> {
-        let f = st.file_of(c);
-        crate::rows::file_is_loaded(st, f)
-            .then(|| st.sidecars.get(f))
-            .flatten()
-    }
-    let edits: Vec<Option<Edit>> = cells
+    let edits: Vec<Option<HeldEdit>> = cells
         .iter()
-        .map(|&c| held(st, c).and_then(|s| s.ready().cloned()))
+        .map(|&c| read_sidecar(st, st.file_of(c)).and_then(HeldEdit::of))
         .collect();
     let waiting: Vec<bool> = cells
         .iter()
-        .map(|&c| held(st, c).is_some_and(|s| s.current_waits()))
+        .map(|&c| read_sidecar(st, st.file_of(c)).is_some_and(|s| s.current_waits()))
         .collect();
     // A stack is one folder's, and a collection's list makes none.
     let folders: std::collections::HashSet<Option<PathBuf>> = cells
@@ -260,11 +306,11 @@ pub(crate) fn ask(st: &mut State, app: &App, worker: &Worker, kind: Kind) {
         .collect();
     let stack = (st.views.collection_frames.is_none() && folders.len() == 1)
         .then(|| {
-            let found = frames_of(st, &cells);
+            let found = frames_of(st, cells);
             (found.len() == cells.len()).then(|| {
                 found
                     .into_iter()
-                    .zip(&cells)
+                    .zip(cells)
                     .filter_map(|((hash, _, _), &c)| {
                         Some(Reference {
                             hash,
@@ -276,7 +322,7 @@ pub(crate) fn ask(st: &mut State, app: &App, worker: &Worker, kind: Kind) {
             })
         })
         .flatten();
-    let job = Job::Merge(Merge {
+    Merge {
         kind,
         files,
         edits,
@@ -285,8 +331,14 @@ pub(crate) fn ask(st: &mut State, app: &App, worker: &Worker, kind: Kind) {
         placement: st.window.placement,
         write_sidecars: st.window.write_sidecars,
         fresh: st.window.fresh(),
-    });
-    queue(st, app, worker, job);
+    }
+}
+
+/// File `f`'s sidecar as the window holds it, when it has read it.
+fn read_sidecar(st: &State, f: usize) -> Option<&Sidecar> {
+    crate::rows::file_is_loaded(st, f)
+        .then(|| st.sidecars.get(f))
+        .flatten()
 }
 
 /// The Noise section's row: the open merged file made again from its
@@ -379,7 +431,8 @@ fn job_name(job: &Job) -> String {
 }
 
 /// The merge in hand's line on the jobs list. A merge cannot say how
-/// far it has got as a share, so its row's bar turns.
+/// far it has got as a share, so its row's bar turns; a run of many
+/// brackets counts them.
 fn job_said(app: &App, line: &str) {
     let Some(state) = crate::STATE.with(|s| s.borrow().clone()) else {
         return;
@@ -388,7 +441,9 @@ fn job_said(app: &App, line: &str) {
         return;
     };
     if let Some(id) = st.work.jobs.running_of(crate::jobs::Kind::Merge) {
-        st.work.jobs.progress(id, 0, line.to_string());
+        // A run of brackets keeps the share it has got to.
+        let done = st.work.jobs.get(id).map_or(0, |j| j.done);
+        st.work.jobs.progress(id, done, line.to_string());
         st.work.jobs.show(app);
     }
 }
@@ -402,18 +457,20 @@ fn queue(st: &mut State, app: &App, worker: &Worker, job: Job) {
         .jobs
         .start_work(job_name(&job), 0, crate::jobs::Kind::Merge, false);
     st.work.jobs.show(app);
-    let start = with_queue(|q| {
-        if q.running {
-            q.waiting.push_back(job);
-            None
-        } else {
-            q.running = true;
-            Some(job)
-        }
+    begin(st, app, worker, [Asked { job, of: None }]);
+}
+
+/// `asked` put last in the queue, in order, and the queue started if it
+/// is at rest.
+fn begin(st: &mut State, app: &App, worker: &Worker, asked: impl IntoIterator<Item = Asked>) {
+    let busy = with_queue(|q| {
+        q.waiting.extend(asked);
+        q.running
     });
-    match start {
-        Some(job) => send_off(st, app, worker, job),
-        None => app.set_status(queued().into()),
+    if busy {
+        app.set_status(queued().into());
+    } else if let Some(first) = next_asked() {
+        send_off(st, app, worker, first);
     }
 }
 
@@ -519,7 +576,7 @@ impl Merge {
         self.waiting = order.iter().map(|&k| self.waiting[k]).collect();
     }
 
-    fn run(mut self, said: &dyn Fn(String)) -> Done {
+    fn run(mut self, editor: Option<Editor>, said: &dyn Fn(String)) -> Done {
         let frames = self.files.len();
         // The file is named for the first frame the grid shows, a
         // stack's top, as it was before the frames were ordered.
@@ -531,7 +588,7 @@ impl Merge {
             let edit_of = |k: usize| match self.edits[k].clone() {
                 Some(edit) => Ok(edit),
                 None if self.waiting[k] => Err(waits_on_shape(&self.files[k])),
-                None => edit_on_disk(&self.files[k], self.write_sidecars, self.fresh),
+                None => edit_on_disk(&self.files[k], self.write_sidecars, &self.fresh),
             };
             let progress = |step: Step| said(step_line(step));
             let (out, headroom_stops, seconds, warnings, merged_edit, learned_skipped) =
@@ -542,16 +599,17 @@ impl Merge {
                         // stack finds is the window's only by asking.
                         let options = focus::Options {
                             out: Some(focus::default_output(&named)),
+                            editor: editor.clone(),
                             ..focus::Options::default()
                         };
                         let known = focus::reference_of(self.files.len(), options.reference);
                         let walked = match known {
                             Some(k) => edit_of(k)?,
-                            None => Edit::default(),
+                            None => Edit::default().into(),
                         };
                         let r = focus::stack(
                             &self.files,
-                            &walked,
+                            &walked.edit,
                             &options,
                             &mut greycard_engine::walk::NoModels,
                             &progress,
@@ -578,7 +636,7 @@ impl Merge {
                             r.headroom_stops,
                             r.seconds,
                             warnings,
-                            focus::edit_for_stack(&edit),
+                            edit.made(focus::edit_for_stack),
                             r.learned_skipped,
                         )
                     }
@@ -586,8 +644,11 @@ impl Merge {
                         let edit = &edit_of(merge::reference_of(&self.files, None)?)?;
                         let r = merge::hdr(
                             &self.files,
-                            edit,
-                            &Options::default(),
+                            &edit.edit,
+                            &Options {
+                                editor: editor.clone(),
+                                ..Options::default()
+                            },
                             &mut greycard_engine::walk::NoModels,
                             &progress,
                         )?;
@@ -596,7 +657,7 @@ impl Merge {
                             r.headroom_stops,
                             r.seconds,
                             r.warnings,
-                            merge::edit_for_merge(edit),
+                            edit.made(merge::edit_for_merge),
                             r.learned_skipped,
                         )
                     }
@@ -619,6 +680,7 @@ impl Merge {
                             let options = pano::Options {
                                 denoiser,
                                 reference: from,
+                                editor: editor.clone(),
                                 ..pano::Options::default()
                             };
                             match denoiser {
@@ -642,7 +704,7 @@ impl Merge {
                                 ),
                             }
                         };
-                        let first = run(edit, None, FIRST)?;
+                        let first = run(&edit.edit, None, FIRST)?;
                         // The reference is the middle of the turn, which the
                         // list's middle need not be. One frame walks the
                         // panorama and gives it its edit: when the two
@@ -653,10 +715,10 @@ impl Merge {
                             (first, edit.clone())
                         } else {
                             let other = edit_of(first.reference)?;
-                            if pano::walks_alike(edit, &other) {
+                            if pano::walks_alike(&edit.edit, &other.edit) {
                                 (first, other)
                             } else {
-                                match run(&other, Some(first.reference), SECOND) {
+                                match run(&other.edit, Some(first.reference), SECOND) {
                                     // The first goes with the folder.
                                     Ok(second) => (second, other),
                                     Err(e) => {
@@ -678,7 +740,7 @@ impl Merge {
                             r.headroom_stops,
                             r.seconds,
                             r.warnings,
-                            pano::edit_for_pano(&look),
+                            look.made(pano::edit_for_pano),
                             r.learned_skipped,
                         )
                     }
@@ -697,7 +759,8 @@ impl Merge {
             );
             let kept = if self.write_sidecars {
                 let mut sidecar = Sidecar {
-                    line: Line::of(merged_edit, 0)
+                    line: merged_edit
+                        .line(0)
                         .expect("a merge's edit is made, never a waiting copy"),
                     ..Sidecar::default()
                 };
@@ -711,7 +774,7 @@ impl Merge {
                     // window's to say.
                     Err(e) => {
                         tracing::warn!("merge: {}: the edit not written: {e}", out.display());
-                        Some(sidecar.line.current().clone())
+                        Some(merged_edit)
                     }
                 }
             } else {
@@ -731,23 +794,25 @@ impl Merge {
             frames,
             made,
             lands: Lands::Beside { stack: self.stack },
+            of: None,
         }
     }
 }
 
 impl Remerge {
-    fn run(self, said: &dyn Fn(String)) -> Done {
+    fn run(self, editor: Option<Editor>, said: &dyn Fn(String)) -> Done {
         // Read before the file is replaced, since it cannot be after.
         let old = crate::worker::thumb_key(&self.file);
         let mut frames = self.frames;
         let made = (|| -> anyhow::Result<Made> {
             let edit = match &self.edit {
                 Some(edit) => (**edit).clone(),
-                None => edit_on_disk(&self.reference, true, self.fresh)?,
+                None => edit_on_disk(&self.reference, true, &self.fresh)?.edit,
             };
             let overrides = merge::Overrides {
                 denoise: Some(self.tier.clone()),
                 out: None,
+                editor: editor.clone(),
             };
             let progress = |step: Step| said(step_line(step));
             let again = match self.tier {
@@ -806,6 +871,7 @@ impl Remerge {
             frames,
             made,
             lands: Lands::Over { old },
+            of: None,
         }
     }
 }
@@ -825,21 +891,22 @@ fn denoise_models() -> greycard_engine::testing::PlainDenoiser {
 /// The merges on a thread of their own, each landed on the window's as
 /// it is done, the next asked run after it.
 #[cfg(not(test))]
-fn send_off(st: &mut State, app: &App, _worker: &Worker, job: Job) {
+fn send_off(st: &mut State, app: &App, worker: &Worker, first: Asked) {
     app.set_status(
         tr!(
             "merging frame {index} of {of}",
             index = 1,
-            of = job.frames()
+            of = first.job.frames()
         )
         .into(),
     );
     let app_weak = app.as_weak();
+    let lend = worker.merge_lender();
     let spawned = std::thread::Builder::new()
         .name("greycard merge".into())
         .spawn(move || {
-            let mut job = Some(job);
-            while let Some(j) = job.take() {
+            let mut asked = Some(first);
+            while let Some(j) = asked.take() {
                 let weak = app_weak.clone();
                 let said = move |line: String| {
                     let weak = weak.clone();
@@ -850,7 +917,7 @@ fn send_off(st: &mut State, app: &App, _worker: &Worker, job: Job) {
                         }
                     });
                 };
-                let done = j.run(&said);
+                let done = j.run(&lend, &said);
                 let weak = app_weak.clone();
                 let _ = slint::invoke_from_event_loop(move || {
                     let (Some(app), Some(state), Some(worker)) = (
@@ -862,11 +929,7 @@ fn send_off(st: &mut State, app: &App, _worker: &Worker, job: Job) {
                     };
                     land(&state, &app, &worker, done);
                 });
-                job = with_queue(|q| {
-                    let next = q.waiting.pop_front();
-                    q.running = next.is_some();
-                    next
-                });
+                asked = next_asked();
             }
             // After the last landing: the row is free again, unless a
             // merge asked since has started one of its own.
@@ -882,6 +945,7 @@ fn send_off(st: &mut State, app: &App, _worker: &Worker, job: Job) {
         with_queue(|q| {
             q.running = false;
             q.waiting.clear();
+            q.runs.clear();
         });
         app.set_merge_running(false);
         // Every merge asked ends on the list, none of them run.
@@ -894,44 +958,59 @@ fn send_off(st: &mut State, app: &App, _worker: &Worker, job: Job) {
     }
 }
 
-/// In a test the merge runs where it is asked, and any waiting after
-/// it: there is no event loop to land it on.
+/// In a test the merges run once what asked them has let go of the
+/// state ([`run_sent`]): there is no event loop to land them on.
 #[cfg(test)]
-fn send_off(st: &mut State, app: &App, _worker: &Worker, job: Job) {
+fn send_off(_st: &mut State, app: &App, _worker: &Worker, first: Asked) {
     app.set_status(
         tr!(
             "merging frame {index} of {of}",
             index = 1,
-            of = job.frames()
+            of = first.job.frames()
         )
         .into(),
     );
-    let done = job.run(&|line| {
-        HEARD.with(|h| {
-            if let Some(heard) = h.borrow_mut().as_mut() {
-                heard(&line);
-            }
+    SENT.with(|s| *s.borrow_mut() = Some(first));
+}
+
+/// The merges a test's ask sent off, run and landed one after another as
+/// the merge's thread and the window's do between them.
+#[cfg(test)]
+fn run_sent(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>) {
+    let lend = LEND.with(|l| l.borrow_mut().take());
+    let lend = lend.unwrap_or_else(|| Box::new(worker.merge_lender()));
+    let mut asked = SENT.with(|s| s.borrow_mut().take());
+    while let Some(j) = asked.take() {
+        let done = j.run(&*lend, &|line| {
+            HEARD.with(|h| {
+                if let Some(heard) = h.borrow_mut().as_mut() {
+                    heard(&line);
+                }
+            });
+            job_said(app, &line);
+            app.set_status(line.into());
         });
-        job_said(app, &line);
-        app.set_status(line.into());
-    });
-    LANDED.with(|l| l.borrow_mut().push(done));
-    let _ = st;
-    with_queue(|q| {
-        q.running = false;
-    });
-    app.set_merge_running(false);
+        land(state, app, worker, done);
+        asked = next_asked();
+    }
+    app.set_merge_running(with_queue(|q| q.running));
 }
 
 /// What a test hears of a merge's progress lines.
 #[cfg(test)]
 type Hear = Box<dyn FnMut(&str)>;
 
+/// What hands each merge of a test its hold on the editor's memory.
+#[cfg(test)]
+type Lend = Box<dyn Fn() -> Editor>;
+
 #[cfg(test)]
 thread_local! {
-    /// What a test's merges made, for the test to land with the state
-    /// let go.
-    static LANDED: RefCell<Vec<Done>> = const { RefCell::new(Vec::new()) };
+    /// The merge a test's ask sent off, to be run with the state let go.
+    static SENT: RefCell<Option<Asked>> = const { RefCell::new(None) };
+    /// What lends to the merges of a test's next ask, in the worker's
+    /// place.
+    static LEND: RefCell<Option<Lend>> = const { RefCell::new(None) };
     /// What a test hears of each progress line, as the merge says it.
     static HEARD: RefCell<Option<Hear>> = const { RefCell::new(None) };
 }
@@ -947,24 +1026,31 @@ fn skipped_words(why: merge::LearnedSkipped) -> String {
 /// A merge done: the file given to the indexer and stacked on top of
 /// its sources, the list read again, the status said.
 fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, done: Done) {
-    // The merge in hand's row ends, however it went.
-    let job_done = |failed: bool, line: &str| {
+    let of = done.of;
+    // The merge in hand's row ends, however it went; a run's when it was
+    // the last, whose line is given back.
+    let job_done = |failed: Option<&str>, line: &str| {
         let mut st = state.borrow_mut();
+        if let Some(part) = &of {
+            return brackets::landed(&mut st, app, part, line, failed);
+        }
         if let Some(id) = st.work.jobs.running_of(crate::jobs::Kind::Merge) {
-            if failed {
+            if failed.is_some() {
                 st.work.jobs.mark_failed(id);
             }
             st.work.jobs.finish(id, false, line.to_string());
             st.work.jobs.show(app);
         }
+        None
     };
     let made = match done.made {
         Ok(made) => made,
         Err(e) => {
             tracing::warn!("merge: {e:#}");
-            let line = tr!("not merged: {why}", why = format!("{e:#}"));
-            job_done(true, &line);
-            app.set_status(line.into());
+            let why = format!("{e:#}");
+            let line = tr!("not merged: {why}", why = why);
+            let last = job_done(Some(&why), &line);
+            app.set_status(last.unwrap_or(line).into());
             return;
         }
     };
@@ -982,7 +1068,7 @@ fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, done: Done) {
         Some(why) => tr!("{line}; {why}", line = said, why = why),
         None => said,
     };
-    job_done(false, &said);
+    let said = job_done(None, &said).unwrap_or(said);
     // Not a raw tool's result, whatever its name.
     crate::panel::edit_in::wrote(&state.borrow(), &made.out);
     let stack = match done.lands {
@@ -1009,7 +1095,7 @@ fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, done: Done) {
         let mut held = state.borrow_mut();
         let st: &mut State = &mut held;
         if let Some(edit) = made.edit {
-            st.work.merge_edits.insert(made.out.clone(), edit.into());
+            st.work.merge_edits.insert(made.out.clone(), edit);
         }
         if let Some(index) = &st.views.index {
             index.file(made.out.clone());
@@ -1022,7 +1108,11 @@ fn land(state: &Rc<Shared>, app: &App, worker: &Rc<Worker>, done: Done) {
                 version: None,
             }];
             refs.extend(sources);
-            st.views.stacks.make(refs);
+            let (_, step) = st.views.stacks.make_all(vec![refs]);
+            // Stacks the user had made one: Undo puts them back.
+            if step.before.len() > 1 {
+                st.culling.tags.record(step);
+            }
             crate::panel::stacks::settle(st, app, worker);
         }
     }
@@ -1061,16 +1151,53 @@ fn swapped(
 
 /// An edit held in memory for a file just made: a merge's, as its frame
 /// stands; or a raw tool's file's, with the turn it was placed under,
-/// which the file stands under from then on.
+/// which the file stands under from then on. And a frame's, as a merge
+/// takes it.
 #[derive(Debug, Clone)]
 pub(crate) struct HeldEdit {
     pub(crate) edit: Edit,
     pub(crate) turn: Option<u8>,
+    /// Whether the frame it came from was at a default preset's start:
+    /// then it is the made file's start, and the file is untouched.
+    pub(crate) at_start: bool,
+}
+
+impl HeldEdit {
+    /// The edit of the frame whose sidecar is `sidecar`; none for one
+    /// whose masks wait on its shape (§724).
+    fn of(sidecar: &Sidecar) -> Option<Self> {
+        Some(HeldEdit {
+            edit: sidecar.ready()?.clone(),
+            turn: None,
+            at_start: sidecar.at_preset_start(None),
+        })
+    }
+
+    /// The edit a file made from this frame starts from, as `make` has it.
+    fn made(&self, make: impl FnOnce(&Edit) -> Edit) -> Self {
+        HeldEdit {
+            edit: make(&self.edit),
+            ..self.clone()
+        }
+    }
+
+    /// The first line of the file made.
+    fn line(&self, turn: u8) -> Option<Line> {
+        if self.at_start {
+            Line::of_start(self.edit.clone(), turn)
+        } else {
+            Line::of(self.edit.clone(), turn)
+        }
+    }
 }
 
 impl From<Edit> for HeldEdit {
     fn from(edit: Edit) -> Self {
-        HeldEdit { edit, turn: None }
+        HeldEdit {
+            edit,
+            turn: None,
+            at_start: false,
+        }
     }
 }
 
@@ -1091,8 +1218,8 @@ pub(crate) fn held(st: &mut State) {
         .filter(|(_, f)| !st.sidecars[*f].read_only())
         .collect();
     for (path, f) in listed {
-        if let Some(HeldEdit { edit, turn }) = st.work.merge_edits.remove(&path) {
-            if let Some(turn) = turn {
+        if let Some(held) = st.work.merge_edits.remove(&path) {
+            if let Some(turn) = held.turn {
                 // Developed meanwhile: what the user did stands.
                 if st.sidecars[f].line.recorded() {
                     tracing::info!(
@@ -1106,7 +1233,7 @@ pub(crate) fn held(st: &mut State) {
             // The merge's edit as the frame stands, as the line it
             // replaces was.
             let turn = st.sidecars[f].turn;
-            let Some(line) = Line::of(edit, turn) else {
+            let Some(line) = held.line(turn) else {
                 tracing::warn!(
                     "{}: its first edit waits on its raw's shape, and is not given to it",
                     crate::panel::browser::file_name(&path)
@@ -1125,7 +1252,11 @@ pub(crate) fn held(st: &mut State) {
 /// The indexer has written rows: a merged file among them is listed
 /// now.
 pub(crate) fn indexed(state: &Rc<Shared>, app: &App) {
-    let relist = std::mem::take(&mut state.borrow_mut().work.merge_relist);
+    let relist = {
+        let mut st = state.borrow_mut();
+        brackets::stale(&mut st);
+        std::mem::take(&mut st.work.merge_relist)
+    };
     if relist && let Some(worker) = crate::WORKER.with(|w| w.borrow().clone()) {
         crate::roots::refresh_view(state, app, &worker);
     }
@@ -1133,19 +1264,23 @@ pub(crate) fn indexed(state: &Rc<Shared>, app: &App) {
 
 pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     let (state, worker, app_weak) = (state.clone(), worker.clone(), app.as_weak());
-    for kind in [Kind::Hdr, Kind::Pano, Kind::Focus] {
+    for (kind, one) in [
+        (Kind::Hdr, false),
+        (Kind::Hdr, true),
+        (Kind::Pano, false),
+        (Kind::Focus, false),
+    ] {
         let (state, worker, app_weak) = (state.clone(), worker.clone(), app_weak.clone());
         let asked = move || {
             let Some(app) = app_weak.upgrade() else {
                 return;
             };
-            ask(&mut state.borrow_mut(), &app, &worker, kind);
+            ask(&mut state.borrow_mut(), &app, &worker, kind, one);
             #[cfg(test)]
-            for done in LANDED.with(|l| std::mem::take(&mut *l.borrow_mut())) {
-                land(&state, &app, &worker, done);
-            }
+            run_sent(&state, &app, &worker);
         };
         match kind {
+            Kind::Hdr if one => app.on_merge_one_hdr(asked),
             Kind::Hdr => app.on_merge_hdr(asked),
             Kind::Pano => app.on_merge_pano(asked),
             Kind::Focus => app.on_merge_focus(asked),
@@ -1157,9 +1292,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
         };
         ask_again(&mut state.borrow_mut(), &app, &worker);
         #[cfg(test)]
-        for done in LANDED.with(|l| std::mem::take(&mut *l.borrow_mut())) {
-            land(&state, &app, &worker, done);
-        }
+        run_sent(&state, &app, &worker);
     });
 }
 

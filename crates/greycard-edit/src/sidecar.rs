@@ -8,8 +8,8 @@ use serde::{Deserialize, Serialize};
 use crate::VERSION;
 use crate::migration::{migrate_line, refused};
 use crate::{
-    Edit, Exported, HandedOver, Line, Measured, Meta, Result, Version, mask, meta, retouch, sync,
-    versions, xmp,
+    Edit, Exported, HandedOver, Line, Measured, Meta, Result, Start, Starting, Version, mask, meta,
+    retouch, sync, versions, xmp,
 };
 
 /// What sits beside a file: the current edit, the ones before it,
@@ -76,6 +76,14 @@ pub struct Sidecar {
     /// should set it.
     #[serde(skip)]
     pub baseline: Option<meta::Facts>,
+    /// The meta and the turn as they were when the XMP beside the frame was last looked
+    /// at ([`Self::xmp_met`]), or as the sidecar was read where nobody
+    /// has looked, whatever has been saved here since: what a
+    /// save tells its own changes by where the XMP's mark does not say
+    /// what the file said ([`Self::xmp_base`]). Not written, not part of
+    /// equality, public as [`Self::baseline`] is.
+    #[serde(skip)]
+    pub xmp_read: Option<Box<xmp::Base>>,
     /// When the file this was read from was last written, seconds
     /// since the Unix epoch, as [`Self::read`] found it: the time a
     /// copy from before revisions is taken to have been saved at
@@ -111,7 +119,7 @@ pub struct Sidecar {
     /// seed on its own ([`Self::keep_starts_of`]). Not written, not part
     /// of equality, public as [`Self::baseline`] is.
     #[serde(skip)]
-    pub start: Edit,
+    pub start: Start,
     /// Quarter turns clockwise on top of the camera's orientation
     /// tag, 0 to 3: the frames a camera got wrong (shot straight
     /// down, a body with no sensor for it, a scan).
@@ -329,6 +337,7 @@ impl PartialEq for Sidecar {
             meta,
             meta_at,
             baseline: _,
+            xmp_read: _,
             modified: _,
             on_disk: _,
             as_revised: _,
@@ -693,7 +702,7 @@ struct SavedCount {
 }
 
 fn saved_count(path: &Path) -> u64 {
-    std::fs::read(path)
+    Sidecar::bytes_at(path)
         .ok()
         .and_then(|bytes| serde_json::from_slice::<SavedCount>(&bytes).ok())
         .map_or(0, |s| s.saved)
@@ -704,14 +713,25 @@ pub const SIDECAR_FOLDER: &str = ".greycard";
 
 /// Whether a look's error says the file is not there: not found, a
 /// folder on its way that is a file, or a name too long for any file
-/// to have.
+/// to have. Windows has errors of its own for a drive letter, a server,
+/// or a share that is not there, which std calls "not found" too: they
+/// say nothing of the file.
 pub fn looked_not_there(e: &std::io::Error) -> bool {
-    matches!(
-        e.kind(),
-        std::io::ErrorKind::NotFound
-            | std::io::ErrorKind::NotADirectory
-            | std::io::ErrorKind::InvalidFilename
-    )
+    not_there(e.kind(), e.raw_os_error(), cfg!(windows))
+}
+
+/// [`looked_not_there`] of an error's kind and number, on Windows or
+/// not, so a test can ask it as Windows would.
+fn not_there(kind: std::io::ErrorKind, code: Option<i32>, windows: bool) -> bool {
+    // ERROR_INVALID_DRIVE, ERROR_BAD_NETPATH, and ERROR_BAD_NET_NAME.
+    let away = windows && matches!(code, Some(15 | 53 | 67));
+    !away
+        && matches!(
+            kind,
+            std::io::ErrorKind::NotFound
+                | std::io::ErrorKind::NotADirectory
+                | std::io::ErrorKind::InvalidFilename
+        )
 }
 
 impl Sidecar {
@@ -864,7 +884,7 @@ impl Sidecar {
     /// The sidecar `raw` has, if there is one, wherever it is, a line
     /// nobody developed started at `start` (§724): the reader's, which
     /// holds the frame and the settings ([`Self::set_start`]).
-    pub fn load(raw: &Path, start: &Edit) -> Result<Option<Self>> {
+    pub fn load(raw: &Path, start: &dyn Starting) -> Result<Option<Self>> {
         let Some(path) = Self::find(raw) else {
             return Ok(None);
         };
@@ -893,6 +913,15 @@ impl Sidecar {
         Self::read(path, &Self::start_of(&frame))
     }
 
+    /// The bytes of the sidecar at `path`, a `.gcd` or a copy kept of
+    /// one: only a regular file of at most [`checked::READ_MOST`] bytes
+    /// is read, and anything else is an error at once. A pipe in the
+    /// sidecar's place would hold the reader for good, and a device
+    /// fill the memory.
+    pub fn bytes_at(path: &Path) -> std::io::Result<Vec<u8>> {
+        greycard_core::fs::read_regular(path, checked::READ_MOST)
+    }
+
     /// The sidecar at `path`, the file itself and not the frame's:
     /// for a copy found elsewhere, on an archive. Every state of every
     /// version is brought up to the current schema; a state with no id
@@ -901,7 +930,8 @@ impl Sidecar {
     /// time gets the file's ([`Self::pin_times`]); and the meta and the
     /// turn as read are kept to stamp their times against at the next
     /// save. A line nobody developed is started at `start` (§724).
-    pub fn read(path: &Path, start: &Edit) -> Result<Self> {
+    /// Read as [`Self::bytes_at`] reads it.
+    pub fn read(path: &Path, start: &dyn Starting) -> Result<Self> {
         // Before the read: a write landing between the two leaves a stat
         // older than the bytes, which the next checked save takes for a
         // change and compares, at the cost of a read.
@@ -911,12 +941,14 @@ impl Sidecar {
             .and_then(|m| m.modified().ok())
             .and_then(|t| t.duration_since(std::time::UNIX_EPOCH).ok())
             .map(|d| d.as_secs());
-        let json = std::fs::read_to_string(path)?;
+        let json = String::from_utf8(Self::bytes_at(path)?)
+            .map_err(|e| std::io::Error::new(std::io::ErrorKind::InvalidData, e))?;
         let mut sidecar = Self::from_json(&json, start)?;
         sidecar.modified = modified;
         sidecar.fill_ids();
         sidecar.pin_times();
         sidecar.baseline = Some(sidecar.facts());
+        sidecar.xmp_met();
         let stat = meta.map(|m| FileStat::from_meta(path, &m));
         sidecar.remember_bytes(stat, Some(Bytes::of(json.as_bytes())), false);
         Ok(sidecar)
@@ -939,7 +971,7 @@ impl Sidecar {
     /// A line nobody developed holds no state (§724): it is started at
     /// `start`, the reader's ([`Self::set_start`]). Every reader says it,
     /// so none hands on a start it made up.
-    pub fn from_json(json: &str, start: &Edit) -> Result<Self> {
+    pub fn from_json(json: &str, start: &dyn Starting) -> Result<Self> {
         Self::from_value(serde_json::from_str(json)?, start)
     }
 
@@ -954,7 +986,7 @@ impl Sidecar {
     /// build does not know as its default ([`crate::meta::newer_loose`]),
     /// and is never written ([`Self::read_only`]). A file with no floors
     /// is refused when any state is past this schema, as before them.
-    pub fn from_value(mut value: serde_json::Value, start: &Edit) -> Result<Self> {
+    pub fn from_value(mut value: serde_json::Value, start: &dyn Starting) -> Result<Self> {
         let floors = value.get("floors").map(Floors::read).unwrap_or_default();
         if floors.read > Floors::KNOWN {
             return Err(crate::Error::Newer(floors.read));
@@ -1049,17 +1081,6 @@ impl Sidecar {
     /// [`Line::record_export`] on version 0.
     pub fn record_export(&mut self, edit: &Edit, exported: Exported) -> bool {
         self.line.record_export(edit, exported)
-    }
-
-    /// [`Line::exports_for_path`] on `version` (none for version 0).
-    pub fn exports_for<'a>(
-        &'a self,
-        version: Option<&str>,
-        path: &'a Path,
-    ) -> impl Iterator<Item = &'a Exported> + 'a {
-        self.line(version)
-            .into_iter()
-            .flat_map(move |line| line.exports_for_path(path))
     }
 
     /// [`Line::record_handed`] on version 0.
@@ -1168,17 +1189,17 @@ impl Sidecar {
     /// left as it is. What a reader does as it reads, and only then: a
     /// line read holds no start yet, and one started may have been
     /// seeded since, which a start given again would undo.
-    pub(crate) fn set_start(&mut self, start: &Edit) {
-        self.start = start.clone();
+    pub(crate) fn set_start(&mut self, start: &dyn Starting) {
+        self.start = Start::over(start.plain().clone(), start.start().clone());
         for line in self.each_line_mut() {
-            line.set_start(start);
+            line.set_start(start.start(), start.plain());
         }
     }
 
     /// A sidecar nothing has been written for, started at `start`
     /// (§724): no state recorded, and nothing of the line written until
     /// something records one.
-    pub fn starting_at(start: &Edit) -> Self {
+    pub fn starting_at(start: &dyn Starting) -> Self {
         let mut sidecar = Self::default();
         sidecar.set_start(start);
         sidecar
@@ -1240,6 +1261,46 @@ impl Sidecar {
     pub fn written_shape(&self) -> Option<Measured> {
         self.shape
             .filter(|_| self.needs_shape() || self.turn_owed.is_some())
+    }
+
+    /// The XMP beside the frame was written, and is marked by `mark`:
+    /// `took` what is written there when that took anything of another
+    /// program's, which is the frame's too. A turn of its is owed, as one
+    /// read that nothing could measure the frame for
+    /// ([`Self::turn_owed`]).
+    pub fn xmp_written(&mut self, mark: xmp::Adopted, took: Option<xmp::Taken>) {
+        self.xmp = Some(mark);
+        if let Some(xmp::Taken { meta, quarters }) = took {
+            self.meta = meta;
+            self.turn_owed = quarters.or(self.turn_owed);
+        }
+    }
+
+    /// The XMP beside the frame was just looked at, and the meta holds
+    /// what it had to say ([`Self::xmp_read`]).
+    pub fn xmp_met(&mut self) {
+        self.xmp_read = Some(Box::new(xmp::Base {
+            meta: self.meta.clone(),
+            stood: self.xmp.as_ref().and_then(|m| m.stood),
+            quarters: self.xmp_turn(),
+        }));
+    }
+
+    /// What the XMP and the frame last agreed on: what the mark says the
+    /// file said, or the frame's as the file was last looked at.
+    pub fn xmp_base(&self) -> Option<xmp::Base> {
+        xmp::Base::of(self.xmp.as_ref(), self.xmp_read.as_deref())
+    }
+
+    /// The XMP beside the frame last looked at when `held` looked, the
+    /// sidecar this one takes the place of: one come from another
+    /// machine's copy (or joined with it) was read beside the XMP there.
+    /// Its mark stays, though it is of that XMP: the mark is part of
+    /// equality, and one of our own here would make this another sidecar
+    /// than the copy it was taken from, joined and written back for
+    /// nothing.
+    pub fn xmp_met_as(&mut self, held: &Sidecar) {
+        self.xmp_read = held.xmp_base().map(Box::new);
     }
 
     /// The turn an XMP written beside the frame says: an owed one
@@ -1612,6 +1673,7 @@ impl Sidecar {
             Self::folder_made_once(shoot)?;
         }
         let text = self.to_json();
+        checked::say_long(&path, text.len());
         let mut staged = match Staged::write(&path, text.as_bytes()) {
             // The folder went since this run made it: made again, once.
             Err(e) if e.kind() == std::io::ErrorKind::NotFound && shoot.is_some() => {
@@ -1725,6 +1787,7 @@ impl Sidecar {
             Self::folder_under(shoot)?;
         }
         let text = self.to_json();
+        checked::say_long(path, text.len());
         let staged = Staged::write(path, text.as_bytes())?;
         let stat = staged.stat().ok();
         staged.commit()?;
@@ -1807,7 +1870,7 @@ pub enum Settled {
 fn by_newer_build(path: &Path) -> bool {
     use std::io::Read;
     let mut head = [0u8; 256];
-    let Ok(n) = std::fs::File::open(path).and_then(|mut f| f.read(&mut head)) else {
+    let Ok(n) = greycard_core::fs::open_regular(path).and_then(|mut f| f.read(&mut head)) else {
         return false;
     };
     let head = String::from_utf8_lossy(&head[..n]);
@@ -1858,7 +1921,7 @@ impl Sidecar {
     }
 
     fn copy_is_read(path: &Path) -> CopyIs {
-        let Ok(bytes) = std::fs::read(path) else {
+        let Ok(bytes) = Self::bytes_at(path) else {
             return CopyIs::Kept;
         };
         match Self::read_as_file(path) {
@@ -1919,14 +1982,17 @@ pub enum Listing {
 
 impl Listing {
     /// `folder` listed now, keeping only the names that hold `.gcd`
-    /// (without regard to ASCII case on Windows and macOS): every name
-    /// that can stand for a sidecar holds its own, so a large folder's
-    /// raws are dropped once here, not matched against each frame.
+    /// (without regard to ASCII case on Windows and macOS) or start as a
+    /// staged write's, which a long name's cut may leave without it
+    /// ([`staged_start`]): every name that can stand for a sidecar does
+    /// one or the other, so a large folder's raws are dropped once here,
+    /// not matched against each frame.
     pub fn of(folder: &Path) -> Self {
         let holds_gcd = |n: &std::ffi::OsStr| {
-            n.as_encoded_bytes()
-                .windows(EXTENSION.len())
-                .any(|w| same(w, EXTENSION.as_bytes()))
+            let n = n.as_encoded_bytes();
+            n.starts_with(STAGED.as_bytes())
+                || n.windows(EXTENSION.len())
+                    .any(|w| same(w, EXTENSION.as_bytes()))
         };
         match std::fs::read_dir(folder) {
             Ok(entries) => entries
@@ -1963,7 +2029,7 @@ impl Names {
         let name = Sidecar::path_for(raw).file_name()?.to_str()?.to_string();
         Some(Names {
             starts: [
-                format!("{STAGED}{name}."),
+                staged_start(&name),
                 format!(".{name}."),
                 format!(".syncthing.{name}"),
                 format!("~syncthing~{name}"),
@@ -2016,9 +2082,24 @@ fn same(a: &[u8], b: &[u8]) -> bool {
 /// under a temporary name beside it, then renamed over it
 /// ([`Staged`]). A crash leaves the old file or the new one, never an
 /// empty one, and a failure leaves the old one and no temporary file.
-/// The sidecars are written so, and the rejects queue.
+/// The sidecars are written so, and every other file whose loss would
+/// lose the user something. A link at `path` is replaced by the file;
+/// [`rewrite_synced`] writes through one.
 pub fn replace_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
     Staged::write(path, bytes)?.commit()
+}
+
+/// [`replace_synced`] for a file the user may have linked elsewhere or
+/// closed to others: a link at `path` stays, and the file it leads to
+/// is the one replaced, by one with its permissions. A link that leads
+/// nowhere is replaced.
+pub fn rewrite_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
+    let path = std::fs::canonicalize(path).unwrap_or_else(|_| path.to_path_buf());
+    let staged = Staged::write(&path, bytes)?;
+    if let Ok(old) = std::fs::metadata(&path) {
+        std::fs::set_permissions(staged.temp(), old.permissions())?;
+    }
+    staged.commit()
 }
 
 /// A file written whole and synced under a temporary name beside the
@@ -2050,7 +2131,7 @@ impl Staged {
             .map(|n| n.to_string_lossy().into_owned())
             .unwrap_or_default();
         let temp = path.with_file_name(staged_name(&name, std::process::id(), n));
-        write_synced_step(&temp, bytes).map_err(|(step, e)| {
+        write_synced(&temp, bytes).map_err(|(step, e)| {
             log::warn!("{}", failed_words(step, &temp, path, &e));
             e
         })?;
@@ -2090,12 +2171,38 @@ impl Staged {
     /// a moment's hold on it ([`greycard_core::fs::rename_into_place`]).
     /// On a failure the old file is as it was and the temporary one
     /// goes.
-    pub fn commit(mut self) -> std::io::Result<()> {
-        greycard_core::fs::rename_into_place(&self.temp, &self.path).inspect_err(|e| {
-            log::warn!("{}", failed_words(Step::Rename, &self.temp, &self.path, e))
-        })?;
-        self.done = true;
-        Ok(())
+    pub fn commit(self) -> std::io::Result<()> {
+        self.commit_while(|| true).map(drop)
+    }
+
+    /// [`Self::commit`] while `still` holds, asked before each try
+    /// ([`greycard_core::fs::rename_into_place_while`]). False once it
+    /// does not: the file there stays, and the temporary one goes.
+    pub fn commit_while(mut self, still: impl FnMut() -> bool) -> std::io::Result<bool> {
+        self.done = greycard_core::fs::rename_into_place_while(&self.temp, &self.path, still)
+            .inspect_err(|e| {
+                log::warn!("{}", failed_words(Step::Rename, &self.temp, &self.path, e))
+            })?;
+        Ok(self.done)
+    }
+
+    /// [`Self::commit`] onto a name nothing is at: an error of kind
+    /// `AlreadyExists` when a file came there first, which stays as it
+    /// is ([`crate::rename_noreplace`]), and the temporary one goes.
+    pub fn commit_new(mut self) -> std::io::Result<()> {
+        let renamed = greycard_core::fs::when_let_go(
+            || crate::rename_noreplace(&self.temp, &self.path).map(drop),
+            &self.path,
+        );
+        greycard_core::kept::forget(&self.temp);
+        greycard_core::kept::forget(&self.path);
+        if let Err(e) = &renamed
+            && e.kind() != std::io::ErrorKind::AlreadyExists
+        {
+            log::warn!("{}", failed_words(Step::Rename, &self.temp, &self.path, e));
+        }
+        self.done = renamed.is_ok();
+        renamed
     }
 }
 
@@ -2119,17 +2226,18 @@ pub fn synced_writes() -> u64 {
     SYNCED.with(std::cell::Cell::get)
 }
 
-/// Write `bytes` to a new file at `path` and wait until they are on
-/// the disk: the temporary half of a write renamed into place, which
-/// must be whole before it takes the old file's name, or a crash
-/// before the filesystem flushes could keep the rename and lose the
-/// data. The contents are what must land (`sync_data`); the directory
-/// entry goes with the rename. A volume that refuses the full flush,
-/// as network shares on macOS do, gets the plain one
-/// ([`greycard_core::fs::sync_file`]); any other failure is the
-/// write's, and the file is removed.
-pub fn write_synced(path: &Path, bytes: &[u8]) -> std::io::Result<()> {
-    write_synced_step(path, bytes).map_err(|(_, e)| e)
+#[cfg(any(test, feature = "testing"))]
+thread_local! {
+    static FAIL_NEXT: std::cell::Cell<bool> = const { std::cell::Cell::new(false) };
+}
+
+/// Have this thread's next [`write_synced`] stop half way with a full
+/// disk's error: a test's failed write, the same on every system and
+/// for every user, where a read-only folder is not. True when the last
+/// one asked for was still waiting, so no write came.
+#[cfg(any(test, feature = "testing"))]
+pub fn fail_next_write(fail: bool) -> bool {
+    FAIL_NEXT.replace(fail)
 }
 
 /// The start of a staged write's temporary name, before the name of the
@@ -2143,7 +2251,32 @@ pub const STAGED: &str = ".~";
 /// The temporary name a staged write of the file named `name` takes:
 /// `.~<name>.<pid>-<n>.tmp`, this process's `n`th.
 fn staged_name(name: &str, pid: u32, n: u64) -> String {
-    format!("{STAGED}{name}.{pid}-{n}.tmp")
+    format!("{}{pid}-{n}.tmp", staged_start(name))
+}
+
+/// [`staged_name`] up to the process: `.~<name>.`, the name cut where
+/// the whole would be past the 255 bytes a file name may have, so a file
+/// whose own name just fits can still be written.
+fn staged_start(name: &str) -> String {
+    const MOST: usize = 255 - ".~.4294967295-18446744073709551615.tmp".len();
+    let mut end = name.len().min(MOST);
+    while !name.is_char_boundary(end) {
+        end -= 1;
+    }
+    format!("{STAGED}{}.", &name[..end])
+}
+
+/// The name of the file a staged write named `temp` was to replace, by
+/// [`staged_name`]; none for any other name. For a folder whose
+/// leftovers, a killed process's, are cleared.
+pub fn staged_for(temp: &str) -> Option<&str> {
+    let (name, tag) = temp
+        .strip_prefix(STAGED)?
+        .strip_suffix(".tmp")?
+        .rsplit_once('.')?;
+    let (pid, n) = tag.split_once('-')?;
+    let digits = |s: &str| !s.is_empty() && s.bytes().all(|b| b.is_ascii_digit());
+    (digits(pid) && digits(n)).then_some(name)
 }
 
 /// A step of a staged write, as the log names the one that failed.
@@ -2181,15 +2314,32 @@ fn failed_words(step: Step, temp: &Path, target: &Path, e: &std::io::Error) -> S
     )
 }
 
-/// [`write_synced`], with the step that failed: the file's create, the
+/// Write `bytes` to a new file at `path` and wait until they are on
+/// the disk: the temporary half of a write renamed into place, which
+/// must be whole before it takes the old file's name, or a crash
+/// before the filesystem flushes could keep the rename and lose the
+/// data. The contents are what must land (`sync_data`); the directory
+/// entry goes with the rename. A volume that refuses the full flush,
+/// as network shares on macOS do, gets the plain one
+/// ([`greycard_core::fs::sync_file`]); any other failure is the
+/// write's, and the file is removed.
+/// The error comes with the step that failed: the file's create, the
 /// write, or the flush.
-fn write_synced_step(path: &Path, bytes: &[u8]) -> std::result::Result<(), (Step, std::io::Error)> {
+fn write_synced(path: &Path, bytes: &[u8]) -> std::result::Result<(), (Step, std::io::Error)> {
     use std::io::Write;
     #[cfg(feature = "testing")]
     SYNCED.with(|n| n.set(n.get() + 1));
     let mut f = std::fs::File::create(path).map_err(|e| (Step::Create, e))?;
+    #[cfg(any(test, feature = "testing"))]
+    let cut = FAIL_NEXT.take().then_some(bytes.len() / 2);
+    #[cfg(not(any(test, feature = "testing")))]
+    let cut: Option<usize> = None;
     let written = f
-        .write_all(bytes)
+        .write_all(&bytes[..cut.unwrap_or(bytes.len())])
+        .and_then(|()| match cut {
+            Some(_) => Err(std::io::ErrorKind::StorageFull.into()),
+            None => Ok(()),
+        })
         .map_err(|e| (Step::Write, e))
         .and_then(|()| greycard_core::fs::sync_file(&f, path, false).map_err(|e| (Step::Flush, e)));
     drop(f);
@@ -2287,6 +2437,20 @@ mod tests {
     use crate::testing::scratch;
     use crate::{Adjustment, Snapshot, geometry, preset};
 
+    /// Windows' errors for a drive or a share that went, which std calls
+    /// "not found", are not a file not there; its plain one is, and the
+    /// same numbers elsewhere are other errors.
+    #[test]
+    fn a_share_gone_is_not_a_file_not_there() {
+        use std::io::ErrorKind::NotFound;
+        for code in [15, 53, 67] {
+            assert!(!not_there(NotFound, Some(code), true), "{code}");
+        }
+        assert!(not_there(NotFound, Some(2), true));
+        assert!(not_there(NotFound, Some(2), false));
+        assert!(not_there(NotFound, None, true));
+    }
+
     /// A staged write's temporary name is hidden and never AppleDouble's
     /// `._`, a name starting with `_` included; this build's and the one
     /// before it both read as a write on its way.
@@ -2318,6 +2482,169 @@ mod tests {
         greycard_core::testing::remove_dir_retry(&dir);
     }
 
+    /// A name just inside a file system's limit still has a temporary
+    /// one, cut at a character, which reads as a write on its way; and a
+    /// temporary name says what it was to replace.
+    #[test]
+    fn a_long_name_is_staged_and_a_staged_name_read_back() {
+        let dir = scratch("staged-long");
+        for name in [
+            format!("{}.cube", "x".repeat(250)),
+            format!("{}.cube", "\u{e9}".repeat(125)),
+        ] {
+            assert_eq!(name.len(), 255);
+            assert!(staged_name(&name, u32::MAX, u64::MAX).len() <= 255);
+            let path = dir.join(&name);
+            replace_synced(&path, b"one").unwrap();
+            replace_synced(&path, b"two").unwrap();
+            assert_eq!(std::fs::read(&path).unwrap(), b"two");
+        }
+        let raw = format!("{}.CR3", "y".repeat(240));
+        let temp = staged_name(&format!("{raw}.gcd"), 1, 0);
+        let names = Names::of(Path::new(&raw)).unwrap();
+        assert!(names.on_its_way(temp.as_bytes()));
+        // And by the folder's listing, though the cut took its `.gcd`.
+        assert!(!temp.contains(EXTENSION), "{temp}");
+        let raw = dir.join(raw);
+        std::fs::write(&raw, b"raw").unwrap();
+        assert!(Sidecar::surely_none(&raw));
+        std::fs::write(dir.join(&temp), b"").unwrap();
+        assert!(!Sidecar::surely_none(&raw), "a write on its way");
+
+        assert_eq!(staged_for(&staged_name("a.json", 42, 7)), Some("a.json"));
+        for other in [
+            "a.json",
+            ".~a.json.tmp",
+            ".~a.json.42.tmp",
+            ".~a.json.42-x.tmp",
+            ".~a.json.42-7.part",
+            ".a.json.42-7.tmp",
+        ] {
+            assert_eq!(staged_for(other), None, "{other}");
+        }
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A write that stops half way leaves the old file whole and no
+    /// temporary one, by either writer.
+    #[test]
+    fn a_write_cut_short_leaves_the_old_file() {
+        let dir = scratch("staged-cut");
+        let path = dir.join("a.json");
+        replace_synced(&path, b"the old").unwrap();
+        for write in [replace_synced, rewrite_synced] {
+            fail_next_write(true);
+            let e = write(&path, b"the new").unwrap_err();
+            assert_eq!(e.kind(), std::io::ErrorKind::StorageFull);
+            assert_eq!(std::fs::read(&path).unwrap(), b"the old");
+            assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        }
+        rewrite_synced(&path, b"the new").unwrap();
+        assert_eq!(std::fs::read(&path).unwrap(), b"the new");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Writers at once: every read finds one of them whole, and so does
+    /// the end.
+    #[test]
+    fn writers_at_once_never_mix() {
+        let dir = scratch("staged-race");
+        let path = dir.join("a.json");
+        let whole = |b: &[u8]| b.len() == 4096 && b.iter().all(|x| *x == b[0]);
+        replace_synced(&path, &[b'0'; 4096]).unwrap();
+        std::thread::scope(|s| {
+            for w in *b"12" {
+                let path = &path;
+                s.spawn(move || {
+                    for _ in 0..20 {
+                        replace_synced(path, &[w; 4096]).unwrap();
+                    }
+                });
+            }
+            for _ in 0..50 {
+                // On Windows a read may meet the rename, and is refused.
+                if let Ok(b) = std::fs::read(&path) {
+                    assert!(whole(&b));
+                }
+            }
+        });
+        assert!(whole(&std::fs::read(&path).unwrap()));
+        assert_eq!(std::fs::read_dir(&dir).unwrap().count(), 1);
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// A linked file: [`rewrite_synced`] writes where the link leads,
+    /// with that file's permissions, and the link stays;
+    /// [`replace_synced`] puts a file in the link's place, and what it
+    /// led to is untouched.
+    #[cfg(unix)]
+    #[test]
+    fn a_link_is_written_through_or_replaced() {
+        use std::os::unix::fs::PermissionsExt;
+        let dir = scratch("staged-link");
+        let away = dir.join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        let (real, link) = (away.join("real.json"), dir.join("a.json"));
+        std::fs::write(&real, b"old").unwrap();
+        std::fs::set_permissions(&real, PermissionsExt::from_mode(0o600)).unwrap();
+        std::os::unix::fs::symlink(&real, &link).unwrap();
+        rewrite_synced(&link, b"new").unwrap();
+        assert!(link.is_symlink());
+        assert_eq!(std::fs::read(&real).unwrap(), b"new");
+        let mode = real.metadata().unwrap().permissions().mode();
+        assert_eq!(mode & 0o777, 0o600);
+        replace_synced(&link, b"mine").unwrap();
+        assert!(!link.is_symlink());
+        assert_eq!(std::fs::read(&link).unwrap(), b"mine");
+        assert_eq!(std::fs::read(&real).unwrap(), b"new");
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
+    /// Where there is no file to write through to: a link that leads
+    /// nowhere is replaced, a relative one is followed from its own
+    /// folder, and a loop, a folder, and a folder not there leave what
+    /// was there, with no temporary file.
+    #[cfg(unix)]
+    #[test]
+    fn links_and_folders_in_the_way_of_a_rewrite() {
+        use std::os::unix::fs::symlink;
+        let dir = scratch("staged-odd");
+        let away = dir.join("away");
+        std::fs::create_dir_all(&away).unwrap();
+        let count = |d: &Path| std::fs::read_dir(d).unwrap().count();
+
+        let relative = dir.join("relative.json");
+        std::fs::write(away.join("real.json"), b"old").unwrap();
+        symlink("away/real.json", &relative).unwrap();
+        rewrite_synced(&relative, b"new").unwrap();
+        assert!(relative.is_symlink());
+        assert_eq!(std::fs::read(away.join("real.json")).unwrap(), b"new");
+        assert_eq!(count(&away), 1);
+
+        let nowhere = dir.join("nowhere.json");
+        symlink(away.join("gone").join("x.json"), &nowhere).unwrap();
+        rewrite_synced(&nowhere, b"new").unwrap();
+        assert!(!nowhere.is_symlink());
+        assert_eq!(std::fs::read(&nowhere).unwrap(), b"new");
+
+        // A loop leads nowhere too.
+        let (a, b) = (dir.join("a.json"), dir.join("b.json"));
+        symlink(&a, &b).unwrap();
+        symlink(&b, &a).unwrap();
+        rewrite_synced(&a, b"new").unwrap();
+        assert_eq!(std::fs::read(&b).unwrap(), b"new");
+
+        let before = count(&dir);
+        let to_folder = dir.join("folder.json");
+        symlink(&away, &to_folder).unwrap();
+        assert!(rewrite_synced(&to_folder, b"new").is_err());
+        assert!(rewrite_synced(&away, b"new").is_err());
+        assert!(rewrite_synced(&dir.join("none").join("a.json"), b"new").is_err());
+        assert!(to_folder.is_symlink() && away.is_dir());
+        assert_eq!((count(&dir), count(&away)), (before + 1, 1));
+        greycard_core::testing::remove_dir_retry(&dir);
+    }
+
     /// A staged write that fails says which step, on which files, with
     /// the OS's code; the error itself is as it was.
     #[test]
@@ -2325,7 +2652,7 @@ mod tests {
         let dir = scratch("staged-failed");
         let gone = dir.join("gone").join("a.CR3.gcd");
         let temp = gone.with_file_name(staged_name("a.CR3.gcd", 1, 0));
-        let (step, e) = write_synced_step(&temp, b"{}").unwrap_err();
+        let (step, e) = write_synced(&temp, b"{}").unwrap_err();
         assert_eq!(step, Step::Create);
         assert_eq!(e.kind(), std::io::ErrorKind::NotFound);
         let said = failed_words(step, &temp, &gone, &e);
@@ -2351,6 +2678,17 @@ mod tests {
         // A rename over a folder that holds a file fails at the rename.
         let target = dir.join("b.CR3.gcd");
         std::fs::create_dir_all(target.join("inside")).unwrap();
+        // Onto a name taken since: the file there stays, and only it.
+        let taken = target.with_file_name("taken");
+        let staged = Staged::write(&taken, b"ours").unwrap();
+        let temp = staged.temp().to_path_buf();
+        std::fs::write(&taken, b"theirs").unwrap();
+        let e = staged.commit_new().unwrap_err();
+        assert_eq!(e.kind(), std::io::ErrorKind::AlreadyExists);
+        assert_eq!(std::fs::read(&taken).unwrap(), b"theirs");
+        assert!(!temp.exists());
+        std::fs::remove_file(&taken).unwrap();
+
         let staged = Staged::write(&target, b"{}").unwrap();
         let temp = staged.temp().to_path_buf();
         let e = staged.commit().unwrap_err();
@@ -2413,7 +2751,7 @@ mod tests {
         }
         assert!(Sidecar::surely_none(&raw), "strays only");
         // The listing keeps only names holding `.gcd`, in any case where
-        // folders ignore it.
+        // folders ignore it, and staged writes.
         std::fs::write(dir.join("IMG_0003.CR3"), b"").unwrap();
         std::fs::write(dir.join("IMG_0004.CR3.GCD"), b"").unwrap();
         let Listing::Names(kept) = Listing::of(&dir) else {
@@ -3472,6 +3810,11 @@ mod before_versions {
             // A mark from before the location was read.
             place: false,
             paths: false,
+            credit: false,
+            contact: false,
+            unturned: None,
+            said: None,
+            stood: None,
         });
         s.absorbed = vec!["00112233445566778899aabbccddeeff".into()];
         s.advance(&sync::Stamp {

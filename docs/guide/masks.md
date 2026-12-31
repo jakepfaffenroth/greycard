@@ -3,78 +3,165 @@
 A mask limits an adjustment to part of the picture: a brighter face,
 a darker sky, a warmer lamp. You build masks on the **Masks** tab.
 Each mask has its own shapes and its own sliders, and the global edit
-on the **Develop** tab stays under all of them.
+on the **Edit** tab stays under all of them.
+
+## Quick Brushes
+
+A Quick Brush creates a named mask with an adjustment already set, so
+you can start painting straight away.
+
+1. Open a picture and choose the **Masks** tab.
+2. Choose **New mask**, then **Quick Brush**, then a brush. On a
+   picture with no mask yet, the **Quick Brush** button under the
+   shapes has the same brushes:
+
+   | Quick Brush | Starting adjustment |
+   |---|---|
+   | **Exposure (-)** | **Exposure** -1 EV |
+   | **Exposure (+)** | **Exposure** +1 EV |
+   | **Highlights (-)** | **Highlights** -2 EV |
+   | **Highlights (+)** | **Highlights** +2 EV |
+   | **Midtones (-)** | **Midtones** -2 EV |
+   | **Midtones (+)** | **Midtones** +2 EV |
+   | **Shadows (-)** | **Shadows** -2 EV |
+   | **Shadows (+)** | **Shadows** +2 EV |
+   | **Saturation (-)** | **Saturation** -50% |
+   | **Saturation (+)** | **Saturation** +50% |
+   | **Clarity (-)** | **Clarity** -50 |
+   | **Clarity (+)** | **Clarity** +50 |
+
+   The brushes do not have keyboard shortcuts yet.
+3. Paint over the picture. **Show overlay** starts off so you can see
+   the adjustment; switch it on, or press **O**, to see the red mask.
+4. Change the brush's **Size**, **Feather**, **Opacity**, or operation
+   as needed. These changes apply to later strokes, not ones already
+   painted. Change the mask's adjustment or other local sliders to
+   adjust the whole painted area, including earlier strokes.
+
+Each Quick Brush has at most one associated mask per image. To return
+to it, choose the brush again from the menu, or select its named mask
+in **MASKS** and then the brush shape under it. The image's last-used brush
+settings and local adjustments return with it; they do not change the
+starting settings for another image. If the list shows only some rows,
+scroll inside it to find the mask.
+
+Changing the brush's settings is not a step in the history: Undo and
+Redo leave them as you last set them.
+
+A newly created Quick Brush mask with no stroke is removed when you
+leave it. A duplicate or pasted mask that would have the same brush
+association stays as an ordinary mask.
+
+User-defined brushes and controls for saving new defaults are not
+available yet.
 
 ## The Masks tab
 
 - **M** opens the Masks tab, and pressing **M** again hides the right
-  panel. **Shift+M** creates a new mask with a **Radial** tool ready to
-  drag on the photo.
+  panel. **Shift+M** creates a new mask with a **Radial** ready to
+  drag on the picture.
 
-The **ADJUSTMENTS** list at the top of the tab holds **Global** and
-then your masks. Click a row to choose it. The sections below edit
-what you chose.
+With no mask yet, the tab offers every kind of shape as a button:
+click one to make a mask with that shape in it. **Paste mask** is
+there too while a mask is copied.
 
-- The dot before a mask switches it on and off. An off mask's name is
-  dimmed, and **Show mask** does not paint it. A hover on its row
-  still does.
-- The bin on the chosen row deletes that mask.
-- **New mask** adds an empty mask named "Mask 1", "Mask 2" and so on,
-  and takes the sections back to their top. Its name field has the
-  keys, the name selected, so you can type a name at once; **Enter**
-  or a click elsewhere ends the naming. A frame can hold up to 16.
-- Right-click a mask (Ctrl+click on a Mac) for **Duplicate mask**,
-  which puts a copy just below it with the same shapes and sliders,
-  named as a new mask is ("Subject 3"), and **Copy mask**. Once a mask
-  is copied, the menu on any row, **Global** too, offers **Paste mask**:
-  see [Masks and other frames](#masks-and-other-frames).
-  **Copy masks**, next to it, copies every mask at once: Paste
-  settings on other frames then opens with each mask checked and
-  nothing else, so you can uncheck one before pressing **Paste**.
+Once there is a mask, the **MASKS** list at the top of the tab holds
+your masks, and one of them is always chosen. Click a row to choose
+it. The sections below edit what you chose. The global edit is on the
+**Edit** tab.
 
-The list stays put while the sections scroll under it, so **Global**
-or another mask is one click away from any slider. It shows up to six
-rows, fewer in a short window, and scrolls inside itself past them.
-Click its title to fold it to one line, which names what you are
-editing.
+You can choose a mask or one of its shapes. **Ctrl+I** inverts the one
+you chose, and **Delete** removes it. A mask with a single shape shows
+that shape's settings and handles too. With more shapes, click the one
+you want to edit.
+
+- The eye at the end of a mask's row switches it on and off. An off
+  mask's name is dimmed, and **Show overlay** does not paint it. A hover
+  on its row still does.
+- The **⋯** and eye buttons appear on the selected mask and the mask
+  under the pointer, and stay while that mask's menu is open. Neither
+  selects the mask, so the rows stay where they are under the pointer.
+- **New mask**, at the list's title, opens a menu of every kind of
+  shape. Choose one to make a new mask with that shape in it, named
+  for it ("Subject 3"). It takes the sections back to their top. A
+  frame can hold up to 16.
+- The chosen mask's shapes are listed under its row, with **Add**,
+  **Subtract**, and **Intersect** under them: see
+  [The shapes list](#the-shapes-list).
+  Click the arrow to fold or unfold its shapes. Once the mask itself is
+  selected, clicking the rest of the row does the same.
+- **⋯** on a row, or a right-click on it (Ctrl+click on a Mac), opens
+  the mask's menu:
+  - **Rename** puts the name in a field in the row, selected, so you
+    can type a name at once. **Enter**, **Esc**, or a click elsewhere
+    ends the naming.
+  - **Invert mask** (**Ctrl+I**) flips the mask, and **Duplicate and
+    invert** puts an inverted copy just below it.
+  - **Intersect with** adds a shape that limits the mask to where the
+    two overlap.
+  - **Duplicate mask** puts a copy just below it with the same shapes
+    and sliders, named as a new mask is. **Hide mask** switches it off,
+    as its eye does, and **Remove mask** removes it.
+  - **Copy mask** copies it, and once a mask is copied the menu offers
+    **Paste mask**: see [Masks and other frames](#masks-and-other-frames).
+    **Copy masks** copies every mask at once: Paste settings on other
+    frames then opens with each mask checked and nothing else, so you
+    can uncheck one before pressing **Paste**.
+  - **Remove empty masks** removes masks with no shapes, and **Remove
+    all masks** removes every mask. Each is one history step.
+
+The list stays put while the sections scroll under it, so another
+mask is one click away from any slider. It shows up to six masks plus
+the selected mask's shapes (fewer in a short window) and scrolls past
+that. Drag its bottom edge to show more or fewer rows, a
+row at a time, and double-click it to leave that to the window again.
+Click its title to fold it to one line, which names the chosen mask.
+**Show overlay** is under the list.
 
 With a mask chosen, you see, top to bottom:
 
-1. **MASK**, headed with the mask's name: its name field, **Show
-   mask**, **Invert**, **Refine edge**, and **Opacity**, then **Shapes**, one row
-   per shape in the mask, the chosen shape's settings when it has
-   any, and **Add a shape**, the buttons that add another shape.
+1. **MASK**, headed with the mask's name, with **Invert** at the right
+   of its header: **Opacity** and **Refine edge**, then the chosen
+   shape's settings.
 2. **The mask's own sliders:** **WHITE BALANCE**, **LIGHT**,
    **COLOR**, **CURVES**, **COLOR MIXER**, **COLOR GRADING**,
    **TINT**, **DETAIL**, and **GRAIN**, each headed with the mask's name
    as you typed it ("Sky 1 · LIGHT").
 
-### Naming, Show mask, Invert, Refine edge, and Opacity
+### Naming, Show overlay, Invert, Refine edge, and Opacity
 
-A mask is named for its first shape ("Subject 1", "Linear 2"). Type
-in the name field to call it something you'll recognize; a name you
-type is kept.
+A mask is named for its first shape ("Subject 1", "Linear 2"). Choose
+**Rename** in its menu to call it something you'll recognize. A name
+you type is kept.
 
-**Show mask** paints the mask red over the picture, stronger where it
+**Show overlay** paints the mask red over the picture, stronger where it
 acts more, and as strong as its **Opacity** lets it act. A mask with
-no edit yet shows its red: **Show mask** turns on when you choose it
-or give it a shape, and while you are drawing a shape.
+no edit yet shows its red: **Show overlay** turns on when you choose it
+or give it a shape, and while you are drawing a shape. A Quick Brush
+starts with it off instead.
 
 The first move of a slider in the mask's own sections turns **Show
-mask** off, so you see the edit rather than the red; reset them and
-it turns back on. A shape's settings, such as **Feather** or a range,
-**Invert**, **Refine edge**, and the brush leave it as it is, since
-those are about the shape.
+overlay** off, so you see the edit rather than the red. It stays off,
+even with the sliders back at zero, until you turn it on, take up a
+drawing tool, give a mask with no edit a shape, or choose another mask
+with no edit yet. A drawing tool put down with nothing drawn leaves
+it as it was before. A shape's settings, such as **Feather** or a
+range, **Invert**, **Refine edge**, and the brush leave it as it is,
+since those are about the shape.
 
-**Invert** flips the whole mask: the adjustment then acts everywhere
-the shapes are not.
+**Invert**, at the right of the **MASK** header, flips the whole mask:
+the adjustment then acts everywhere the shapes are not. It is filled
+while the mask is inverted. The chosen shape has the same button at the
+top of its settings, which inverts that shape alone.
 
-**O** turns the chosen mask's **Show mask** on or off.
+**O** turns the chosen mask's **Show overlay** on or off.
 
 Rest the pointer on a mask's row in the list and that mask is painted
 red too, so the one to fix is found among many; on a shape's row, that
-shape alone is, whether **Show mask** is on or off. On the Retouch
-tab, a repair's row draws its outline.
+shape alone is, whether **Show overlay** is on or off, and it stays
+painted while the pointer is on the row's **⋯**. Moving onto the eye
+clears it, so hiding the shape shows at once. On the Retouch tab, a
+repair's row draws its outline.
 
 **Refine edge** fits the whole mask's edge to the picture's, after
 its shapes are combined and inverted. At 0, the default, the mask is
@@ -94,56 +181,85 @@ picture's size: about 4 pixels a step on a 45 MP frame, so at 1:1 the
 refined edge is that soft at the least. A Sky made at twice the size
 is read at that grid too once it is refined.
 
-**Opacity**, under **Refine edge**, pulls the mask's whole look back:
+**Opacity**, above **Refine edge**, pulls the mask's whole look back:
 at 50%, every slider under the mask does half as much, and the mask
-itself, as **Show mask** paints it, is unchanged. It goes with the mask
+itself, as **Show overlay** paints it, is unchanged. It goes with the mask
 in a copy, a paste, a sync, and a preset.
 
 ### The shapes list
 
-Each row reads as the way the shape joins (**+**, **−** or **∩**) and
-its kind, such as "+ Radial".
+The chosen mask's shapes are listed under its row. Each reads as the
+way the shape joins (**+**, **−**, or **∩**) and its kind, such as
+"+ Radial". A half-filled circle on a row means the shape is inverted.
 
-- The dot switches the shape on and off without deleting it.
-- The half-filled circle inverts that shape alone. It lights when on.
-- **×** deletes the shape. Deleting the last one leaves the mask empty, as **New mask** makes it.
+- The eye at the end of a shape's row switches it on and off without
+  removing it.
 - Click a row to choose it and see its settings. **Delete** then
-  deletes that shape alone. On a mask with no shape, it deletes the
-  mask. With Global chosen, it does nothing. On a Mac, so does the
-  key marked delete.
+  removes that shape alone. With the mask itself chosen, or on a mask
+  with no shape, it removes the mask. With no mask, it does nothing. On
+  a Mac, so does the key marked delete.
+- The first shape always adds, including a shape that becomes first
+  when the one above it is removed.
+- **⋯** on a row, or a right-click on it, opens the shape's menu:
+  - **Invert** (**Ctrl+I**) inverts that shape alone.
+  - **Intersect with** adds an intersecting shape, matching the mask
+    menu.
+  - **Hide** switches it off, and **Remove** removes it.
+- A small turning ring on a row means a model is still finding that
+  shape. Until it is done the shape covers nothing and the mask's
+  sliders show nothing for it. While its shapes are folded away or
+  another mask is chosen, the mask's own row shows the ring instead.
+  The status line's bar runs with its words ("finding the sky...").
 - A warning sign on a row means a learned shape could not be made. Click
   it to try again.
+- If a newly added learned shape finds nothing, it is removed (along
+  with its mask if you have not renamed or edited it and hold no tool
+  for it), and a message over the picture says what was not found.
 
-Each shape in the selected mask displays a round pin with its icon over
-the photo: at a radial's center, a linear gradient's midpoint, the start
-of a brush stroke, the center of an AI-detected region, or along the top
-edge for Luminance and Color ranges. Click a pin to select that shape
-(then press **Delete** to remove it). Pins and the
-active shape's handles appear while the pointer is over the viewport and
-fade out when it moves to a panel. Pins hide while placing a new shape.
+Each shape in the selected mask displays a round pin with its icon
+over the picture: at a radial's center, a linear gradient's midpoint,
+the start of a brush stroke, the center of an AI-detected region, or
+along the top edge for Luminance and Color ranges and Fill frame.
+Click a pin to select that shape (then press **Delete** to remove it).
+Pins and the active shape's handles appear while the pointer is over
+the viewport and fade out when it moves to a panel. Pins hide while
+placing a new shape.
 
 ## Adding shapes
 
-Click **New mask**, then a button under **Add a shape**. The first
-shape always adds. From the second on, the row above the buttons sets
-how the next shape joins:
+A new mask starts with the shape you chose for it. To add another,
+click **Add**, **Subtract**, or **Intersect** under the chosen mask's
+shapes and choose the shape. **Subtract** and **Intersect** appear once
+the mask has a shape, since the first shape always adds. Each adds a new
+shape, even when one of the same kind is selected. Where the panel is
+too narrow for the three words, the buttons show their icons alone, and
+resting the pointer on one shows its name.
 
-| Mode | The mask becomes |
+| Join | The mask becomes |
 |---|---|
 | **Add** | this shape and everything already in the mask |
 | **Subtract** | the mask with this shape taken out |
 | **Intersect** | only where the mask and this shape overlap |
 
-Intersect is how you limit one shape to a place, such as a
-**Luminance** shape that only reaches the top of the frame: add a
-**Linear**, then a **Luminance** with **Intersect**.
+**Intersect** is how you limit the mask to a place, such as a
+**Luminance** shape that only reaches the top of the frame: make a mask
+with a **Luminance**, then intersect it with a **Linear**.
 
-Press **Esc** to put a drawing tool down, or click its button again.
-With no tool in hand, **Esc** hides a Linear or Radial shape's handles
-so you can see the picture. With them away, a drag over the shape
-pans the picture; click its row, or its mask's row, to bring them
-back. Press **Esc** again (or once on a shape with no handles) to
-step out of the mask back to **Global**.
+Press **Esc** to put a drawing tool down. With no tool in hand,
+**Esc** hides a Linear or Radial shape's handles so you can see the
+picture. With them away, a drag over the shape pans the picture.
+Click its row, or its mask's row, to bring them back. Press **Esc**
+again (or once on a shape with no handles) to leave the Masks tab for
+**Edit**, which edits the whole picture.
+
+### Fill frame
+
+**Fill frame** covers the picture from edge to edge, in one click. Use
+it for an adjustment over the whole picture that stays in a mask: in a
+preset, for example, so the main sliders are left where they were. It
+has no settings and nothing to drag. With **Subtract** it takes away
+everything the mask had before it, and with **Intersect** it changes
+nothing.
 
 ### Linear
 
@@ -172,7 +288,7 @@ a steep curve the fade looks slightly narrower.
 Press at the center and drag outward. Drag anywhere inside the
 ellipse, or its center handle, to move it; the pointer turns to a
 move arrow there. Drag a handle at the end of either axis to change
-that radius and turn the ellipse. **Feather** (50% to start) is how
+that radius. **Feather** (50% to start) is how
 much of the ellipse fades out toward its edge. The four dots on the
 inner ring are where the fade begins: drag one out to fade less, in
 to fade more. With **Feather** near 0% or 100% they stay a little
@@ -184,8 +300,9 @@ Pressing the **middle button** during the drag does the same.
 
 ### Brush
 
-Click **Brush** and paint. The brush stays active while a brush shape is
+Choose **Brush** and paint. The brush stays active while a brush shape is
 selected, so selecting its row or pin lets you add more strokes to it.
+Selecting its mask does not, even when the brush is the only shape.
 Select another shape or mask, leave the Masks tab, or press **Esc** to
 put the brush down.
 
@@ -199,9 +316,8 @@ put the brush down.
 **Subtract** takes away from the whole mask under the stroke, whatever
 the shapes before the brush gave there, so a brush over a Sky,
 Subject, or Luminance shape cuts it. **Erase** clears only the brush's
-own strokes, added or subtracted. Choosing **Subtract** in **Add a
-shape** for a new brush puts this row on **Subtract** until the brush
-is put down.
+own strokes, added or subtracted. A brush added with **Subtract**
+puts this row on **Subtract** until the brush is put down.
 
 Press the **middle button** during a stroke to make it a straight
 line from where it began to where you let go. Or click once, then
@@ -223,9 +339,10 @@ click makes it. A mask with both costs one run of the model.
 ### Sky
 
 **Sky** finds the sky. It refuses a frame where it finds none rather
-than inventing one; the status line says "no sky found". With a Sky
-shape chosen, the button reads **Pick**: click sky it missed to add it,
-or right-click what isn't sky to remove it.
+than inventing one; a message over the picture says "no sky found". To
+correct a Sky shape, select it and press **Pick** in its settings, then
+click sky it missed to add it, or right-click what isn't sky to remove
+it.
 
 It works least well on sky seen through a window or behind dense
 blossom.
@@ -236,13 +353,13 @@ of leaves against the sky keep a clean edge at 1:1.
 
 ### Landscape
 
-**Landscape**, beside **Sky**, looks over the picture once and offers
-what it found, largest first, in a menu under the button: **Water**,
+**Landscape** looks over the picture once and offers what it found,
+largest first, in a menu: **Water**,
 **Foliage**, **Mountain**, **Building** and **Sky**, each with the
 share of the frame it covers ("Foliage 33%"). Only what it found is
-offered; with nothing found there is no menu, and the status line
-says "no landscape found". Choose one to add it to the mask, joined as
-the row above the buttons says; press **Esc** to add none.
+offered; with nothing found there is no menu, and a message over the
+picture says "no landscape found". Choose one to add it to the mask,
+joined as you asked. Press **Esc** to add none.
 
 Each is a shape edged from the picture: water and foliage follow the
 color line along their edge, mountains and buildings a softer one.
@@ -253,9 +370,9 @@ another shape.
 
 ### Object
 
-Click **Object**, then click the thing you want, right-click to
-exclude something, or drag a box around it. With an Object shape
-chosen, the button reads **Pick** and adds more clicks to it.
+Choose **Object**, then click the thing you want, right-click to
+exclude something, or drag a box around it. To add more clicks to an
+Object shape later, select it and press **Pick** in its settings.
 
 ### People
 
@@ -318,14 +435,14 @@ you were on another tab, the outlines come back when you return to
 the status line says so. Nothing stops a paste or sync onto many
 pictures: each one asks when you open it. After a paste or sync onto
 several pictures, a person clicked on one of them brings up **Use this
-person on all N pictures** under the shapes: press it and greycard
+person on all N frames** in the MASK section: press it and greycard
 looks for that person on the other pictures that still have the mask
 as it came, by their clothes, hair and skin and by where they stood on
 the picture you clicked, and gives it to them where it finds them
 (each picture's history gets a step, "Person from" the picture you
 clicked, that undoes on its own). Where it can't tell, the picture
 keeps asking, and the status line counts them ("used this person on 6
-of 8 pictures; 2 not found"); the cross beside it puts the offer away.
+of 8 frames; 2 not found"); the cross beside it puts the offer away.
 An export with a People
 shape that hasn't found its person writes the mask empty and says so
 in its result line and the log ("a People mask needs a person picked",
@@ -413,7 +530,7 @@ capture sharpen. Exposure moves them.
 
 Under the mask, **LIGHT**, **COLOR**, **CURVES**, **COLOR MIXER**,
 **COLOR GRADING**, **TINT**, **DETAIL**, and **GRAIN** work as they
-do on the Develop tab, but only where the mask reaches. **BLACK & WHITE** and
+do on the Edit tab, but only where the mask reaches. **BLACK & WHITE** and
 the **Display curve** switch are global only. A mask's tone sliders
 act even when the global **LIGHT** section is switched off. Each of
 the mask's sections has its own switch, **TINT** included, so you can
@@ -426,15 +543,15 @@ as the global one does.
 ### Detail in a mask
 
 The mask's **DETAIL** has **Texture**, **Clarity**, **Structure**,
-**Dehaze**, and **Sharpen**, the first four as the Develop tab's: smooth
+**Dehaze**, and **Sharpen**, the first four as the Edit tab's: smooth
 the skin of a face and leave the rest sharp, or clear the haze from a
 distant ridge and leave the foreground. It shows in the viewport, the
 export, and the thumbnails alike, and its steps land in the history like
 any other.
 
-**Sharpen** is a share of the capture sharpen, by the Develop tab's
-radius, iterations, and threshold: -100 takes the Develop tab's Sharpen
-off under the mask, +100 puts it on once more; with the Develop tab's
+**Sharpen** is a share of the capture sharpen, by the Edit tab's
+radius, iterations, and threshold: -100 takes the Edit tab's Sharpen
+off under the mask, +100 puts it on once more; with the Edit tab's
 Sharpen off, a positive amount sharpens inside the mask alone.
 
 **Output sharpen** is the mask's own, with its own **Radius** and
@@ -501,7 +618,7 @@ can tint them if you pull exposure well down.
 ## Models download on first use
 
 Subject, Background, Sky, Landscape, Object, People, and Depth use learned models that greycard
-downloads the first time you need one. A sheet names the model, its
+downloads the first time you need one. greycard names the model, its
 size, where it comes from and its license before anything downloads;
 choose **Download** or **Not now**.
 To get them all at once, use **Download all** in Settings, Models. The
@@ -532,7 +649,7 @@ The models run on ONNX Runtime, and the copy that comes with greycard
 needs a processor with AVX2 (most Intel Core processors from 2013 on, and
 AMD's from 2015 on). On an older one, on Linux or Windows, greycard
 still starts and edits as usual, but the first time you ask for a
-learned mask, the eraser or the learned denoiser, the same sheet
+learned mask, the eraser or the learned denoiser, greycard
 offers Microsoft's own ONNX Runtime instead: a 139 MB download from
 nuget.org, of which about 24 MB on Linux and 16 MB on Windows is kept
 beside the models, under the MIT license. It
@@ -547,7 +664,7 @@ picture without the learned masks and exits 2, naming it.
 
 No copy of ONNX Runtime comes with greycard on Windows on ARM, so
 there it is the same on every processor: the first time you ask for
-a learned mask, the eraser, or the learned denoiser, the sheet offers
+a learned mask, the eraser, or the learned denoiser, greycard offers
 Microsoft's ARM64 build, 139 MB from nuget.org and 16 MB kept, under
 the MIT license. The models run on the CPU alone, and the status line
 says so. **Not now** and `greycard models --fetch onnxruntime` work
@@ -571,9 +688,10 @@ it by name. **Replace masks** takes each frame's own away; **Add to
 masks** keeps them and puts the copied ones after. See
 [Presets and history](presets-and-history.md).
 
-To take one mask across without the sheet, right-click it in the
-**ADJUSTMENTS** list and choose **Copy mask**, then on another frame
-right-click any row and choose **Paste mask**. It goes onto the open
+To copy one mask to another frame without Sync settings, choose **Copy
+mask** from its menu in **MASKS**. On the other frame, choose **Paste
+mask** from any mask's menu, or click **Paste mask** if the frame has no
+masks. It goes onto the open
 frame and every other selected frame, after their own masks,
 as **Add to masks** does; a frame that has it already is left as it
 is. Each frame takes it as one step of its history, "Paste from" the
@@ -583,3 +701,9 @@ frame it came from. **Copy mask** leaves the copied settings of
 A Subject, Background, Sky, Landscape or People mask copied onto another frame is
 made again for that frame, from that frame's own picture. A paste of
 masks onto the frame on screen shows at once.
+
+The other frames' masks are made in the background, so their
+thumbnails show the edit: a job, **Find masks on other frames**, counts
+the frames on the jobs list at the right of the top bar. It runs while
+the grid or Cull shows, and waits, dimmed, while a frame is open in
+Develop or the Loupe, where the model's time goes to that frame.

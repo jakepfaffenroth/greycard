@@ -126,12 +126,11 @@ git clone https://github.com/jessolmstead/greycard.git
 cd greycard
 ```
 
-Git is needed for the build too, not just the clone: three
-dependencies are pinned to git revisions until releases carry what
-they add. rawler's carries a white-level fix, the Nikon High
-Efficiency decoder below, and a fix of ours to that decoder's black
-level; femtovg's carries a rendering fix; Slint's carries a fix to
-the window's size under a scale of its own.
+Git is needed for the build too, not just the clone: rawler
+is pinned to a git revision until a release carries what it adds,
+camera and lens fixes and the Nikon High Efficiency decoder below;
+`Cargo.toml` lists them. Slint's femtovg renderer is a patched copy in
+`vendor/`.
 
 ## 4. Build
 
@@ -155,9 +154,11 @@ static build `ort`'s authors publish: it fetches the archive into
 (`.dylib` on a Mac, `onnxruntime.dll` on Windows) with your C++
 toolchain, and puts it and Dawn, the GPU backend the models run on,
 into `target/debug/` and `target/release/` (name a profile to do just
-that one). Run it again after `cargo clean`; with nothing changed it
-does nothing. A build without it runs: the editor, the command line
-and the tests say "the AI features are off: no libonnxruntime.so
+that one). On x86-64 Linux it also needs `rustc`
+([§1080](notes/1080-the-models-weights-off-system-memory.md)). Run it
+again after `cargo clean`; with nothing changed it does nothing. A
+build without it runs: the editor, the command line and the tests say
+"the AI features are off: no libonnxruntime.so
 beside greycard …" and go on without them. The x86-64 library needs
 AVX2, BMI2 and the rest of x86-64-v3 (Intel from Haswell, AMD from
 Zen); on an older processor the AI features are off the same way.
@@ -257,7 +258,7 @@ depend on, are in [architecture.md](architecture.md).
 `greycard develop` is the bare develop for other editors: flags into
 the engine, a linear DNG or TIFF out. `greycard export` is the
 editor's export with no window: each frame under its saved edit, with
-the export sheet and presets the editor keeps.
+the Export menu and presets the editor keeps.
 
 Or from the workspace, which is what you want while changing things:
 
@@ -307,7 +308,9 @@ as the release does ([§440](notes/440-the-mac-build-signed-and-notarized.md)).
 
 On Windows it writes `greycard-<version>-<arch>-windows.zip`, with
 `install.cmd` and `uninstall.cmd` in the staging directory beside
-`bin\`. With [Inno Setup 7](https://jrsoftware.org/isdl.php)
+`bin\`. The install lists what it put in its folder in
+`greycard-files.txt` there, and the uninstall takes those files and
+nothing else; the folder goes too once it is empty. With [Inno Setup 7](https://jrsoftware.org/isdl.php)
 installed, `scripts/windows-setup.ps1` then compiles
 `packaging/windows/greycard.iss` over that staging directory into
 `target/dist/greycard-<version>-<arch>-windows-setup.exe`, the
@@ -324,7 +327,9 @@ built (`scripts/signpath.sh` and the release workflow's Windows
 signing step).
 `scripts/windows-setup-check.ps1` installs the setup into your own
 profile, checks it, and uninstalls it, which is what the release runs
-on its runner.
+on its runner. `scripts/windows-zip-check.ps1 -Stage` with the staging
+directory does the same for the zip's `install.ps1`; run it only where
+greycard is not installed.
 
 On Linux, `scripts/appimage.sh` then turns that staging directory
 into `target/dist/greycard-<version>-linux-<arch>.AppImage`, which the

@@ -70,6 +70,7 @@ pub(crate) fn pressed(st: &mut State, app: &App, mode: &str) -> bool {
     let develop = crate::panel::mask::put_down(st, app);
     st.develop.landscape_offer = None;
     st.develop.landscape_pending = Some(Pending { id, mode });
+    st.develop.landscape_asked = false;
     resume(st, app);
     develop
 }
@@ -92,7 +93,7 @@ pub(crate) fn resume(st: &mut State, app: &App) {
                 app,
                 crate::panel::assets::AfterRuntime::Nothing,
             ) => {}
-        Some(Step::Ask(_)) => ask(app),
+        Some(Step::Ask(_)) => ask(st, app),
         Some(Step::Offer(model, falls_back)) => offer_model(st, app, model, falls_back),
         _ if st.sheets.declined.contains(&greycard_ai::SKY.id) => {
             st.develop.landscape_pending = None;
@@ -115,13 +116,16 @@ fn declined() -> String {
     tr!("without the Sky model no landscape can be found")
 }
 
-fn ask(app: &App) {
+fn ask(st: &mut State, app: &App) {
     WORKER.with(|w| {
         if let Some(w) = &*w.borrow() {
             w.send(Job::Landscape);
         }
     });
-    app.set_status(tr!("finding the landscape").into());
+    // The model is at work from here: the status line's bar runs.
+    st.develop.landscape_asked = true;
+    app.set_status(tr!("finding the landscape...").into());
+    app.window().request_redraw();
 }
 
 /// The sky's model arrived (or its offer was answered): a press
@@ -131,7 +135,7 @@ pub(crate) fn model_answered(st: &mut State, app: &App, have: bool) {
         return;
     }
     if have {
-        ask(app);
+        ask(st, app);
     } else {
         st.develop.landscape_pending = None;
         app.set_status(declined().into());
@@ -172,7 +176,7 @@ pub(crate) fn found(
     app.set_landscape_kinds(ModelRc::new(VecModel::from(kinds)));
     if offers.is_empty() {
         let note = crate::ai::none_found_note("landscape", open.as_deref());
-        app.set_status(note.into());
+        crate::panel::plate::say_not_found(st, app, note);
         return;
     }
     st.develop.landscape_offer = Some(pending);
@@ -190,16 +194,16 @@ pub(crate) fn found(
 }
 
 /// The status while a shape of `kind` is found: a whole sentence a
-/// kind, since "finding the {}" with a noun dropped in does not
+/// kind, since "finding the {}..." with a noun dropped in does not
 /// translate (the noun's article and gender are the sentence's).
 fn finding(kind: &str) -> String {
     match kind {
-        "Sky" => tr!("finding the sky"),
-        "Water" => tr!("finding the water"),
-        "Foliage" => tr!("finding the foliage"),
-        "Mountain" => tr!("finding the mountain"),
-        "Building" => tr!("finding the building"),
-        _ => tr!("finding the landscape"),
+        "Sky" => tr!("finding the sky..."),
+        "Water" => tr!("finding the water..."),
+        "Foliage" => tr!("finding the foliage..."),
+        "Mountain" => tr!("finding the mountain..."),
+        "Building" => tr!("finding the building..."),
+        _ => tr!("finding the landscape..."),
     }
 }
 
@@ -232,8 +236,9 @@ pub(crate) fn chosen(st: &mut State, app: &App, kind: &str) -> bool {
         invert: false,
         enabled: true,
     });
-    name_first_shape(a, kind);
+    let named = name_first_shape(a, kind).then(|| a.name.clone());
     let which = a.mask.components.len() - 1;
+    st.develop.tried.insert((a.id, which), named);
     st.develop.fresh_mask = None;
     st.develop.target = Some(index);
     app.set_component(which as i32);
@@ -315,9 +320,14 @@ mod tests {
                 enabled: true,
                 mask: Mask::default(),
                 look: Default::default(),
+                quick_brush: None,
                 opacity: 1.0,
             });
             st.develop.target = Some(0);
+        }
+        {
+            let st = state.borrow();
+            crate::panel::edit::show_edit(&st, &st.develop.edit, &app, Some(0));
         }
         (app, state, worker)
     }
@@ -417,7 +427,7 @@ mod tests {
         assert_eq!(c.shape, Shape::of_kind("Water"));
         assert_eq!(c.mode, Mode::Add);
         assert_eq!(st.develop.edit.adjustments[0].name, "Water 1");
-        assert_eq!(app.get_status(), "finding the water");
+        assert_eq!(app.get_status(), "finding the water...");
         // The menu's offer is spent: a second pick from a stale menu
         // makes nothing.
         assert!(!chosen(&mut st, &app, "Foliage"));
@@ -439,6 +449,7 @@ mod tests {
     fn nothing_found_says_so_and_opens_nothing() {
         let (app, state, _worker) = masks();
         let mut st = state.borrow_mut();
+        app.set_status("finding the landscape...".into());
         st.develop.landscape_pending = Some(Pending {
             id: 1,
             mode: Mode::Add,
@@ -446,11 +457,13 @@ mod tests {
         found(&mut st, &app, None, Ok((Vec::new(), "CPU", 0.3)));
         assert!(!app.get_landscape_menu_shown());
         assert!(st.develop.landscape_offer.is_none());
-        assert!(
-            app.get_status().starts_with("no landscape found in "),
-            "{}",
-            app.get_status()
+        let said = crate::testing::toast(&app);
+        assert!(said.starts_with("no landscape found in "), "{said}");
+        assert_eq!(
+            crate::testing::toast_kind(&app),
+            Some(crate::ToastKind::Warning)
         );
+        assert_eq!(app.get_status(), "", "the finding line goes");
         assert!(shapes(&st).is_empty());
     }
 
@@ -558,7 +571,7 @@ mod tests {
     #[test]
     fn no_menu_opens_for_a_mask_deleted_in_between() {
         let (app, state, _worker) = answered();
-        app.invoke_delete_adjustment();
+        crate::testing::delete_mask(&app);
         assert!(state.borrow().develop.edit.adjustments.is_empty());
         a_turn();
         assert_eq!(popups(&app), 0);
@@ -571,7 +584,10 @@ mod tests {
             });
             st.develop.target = Some(0);
         }
-        app.set_target(1);
+        {
+            let st = state.borrow();
+            crate::panel::edit::show_edit(&st, &st.develop.edit, &app, Some(0));
+        }
         a_turn();
         assert_eq!(popups(&app), 0);
         assert!(!app.get_landscape_menu_shown());
@@ -585,20 +601,28 @@ mod tests {
         assert!(!app.get_landscape_menu_shown());
     }
 
-    /// The button sits beside Sky and its menu is what was found, each
-    /// entry making its kind.
+    /// Landscape sits after Background, on the empty tab and in the
+    /// shape menu, and its menu is what was found, each entry making
+    /// its kind.
     #[test]
-    fn the_button_is_beside_sky_and_its_menu_is_what_was_found() {
+    fn landscape_follows_background_and_its_menu_is_what_was_found() {
         let slint = greycard_slint::MASK_SLINT;
         let (before, button) = slint
             .split_once("landscape-button := PanelButton {")
-            .expect("the button");
-        let row = before.rsplit("HorizontalLayout {").next().unwrap();
-        assert!(row.contains("root.add-shape(\"Sky\""), "{row}");
+            .expect("the empty tab's button");
+        let previous = before.rsplit("PanelButton {").next().unwrap();
+        assert!(previous.contains("@tr(\"Background\")"), "{previous}");
         assert!(button.contains("text: @tr(\"Landscape\");"));
         assert!(button.contains("mountain.svg"));
-        assert!(button.contains("root.find-landscape(root.shape-mode)"));
-        let menu = button.split("PopMenu {").nth(1).unwrap();
+        assert!(button.contains("root.create-with-landscape()"));
+        let menus = greycard_slint::MASK_MENUS_SLINT;
+        let (before, _) = menus
+            .split_once("root.landscape-picked();")
+            .expect("the shape menu's entry");
+        let previous = before.rsplit("PopItem {").nth(1).unwrap();
+        assert!(previous.contains("@tr(\"Background\")"), "{previous}");
+        assert!(slint.contains("landscape-picked => { root.find-landscape(root.pending-op); }"));
+        let menu = slint.split("landscape-menu := PopMenu {").nth(1).unwrap();
         assert!(menu.contains("for offer[i] in root.landscape-offers: PopItem"));
         assert!(menu.contains("root.add-landscape(root.landscape-kinds[i])"));
     }

@@ -4,7 +4,7 @@ Every raw file carries a JPEG the camera made from it, in the picture
 style you had set: Canon's Faithful or Standard, Fujifilm's Provia or
 Reala Ace, Nikon's Neutral, Sony's Standard, Panasonic's Natural,
 Olympus's Natural.
-**Fit this camera's look…** learns that rendering from your own raws
+**Fit this camera's look...** learns that rendering from your own raws
 and keeps it as a look you can put on any frame. Use it when you like
 how your camera's JPEGs look and want that as a starting point for
 your raws.
@@ -69,7 +69,7 @@ sample.
 | Camera | Tone settings |
 |---|---|
 | Canon | Auto Lighting Optimizer, Highlight Tone Priority |
-| Fujifilm | Dynamic Range above 100% (set, or chosen by Auto), D-Range Priority, Highlight Tone or Shadow Tone not at 0, Color not at 0 (on color simulations), Color Chrome Effect, Color Chrome FX Blue *(a DR100 recipe of 20 or more frames with the same Color, Color Chrome, and Highlight/Shadow Tone settings gets its own named group and look)* |
+| Fujifilm | Dynamic Range above 100% (set, or chosen by Auto), D-Range Priority, Highlight Tone or Shadow Tone not at 0, Color not at 0 (on color simulations), Color Chrome Effect, Color Chrome FX Blue, a white balance shift (except on a body whose raw already has the shift: the X-H2 and the GFX100RF) *(a DR100, DR200, or DR400 recipe of 20 or more frames with the same Color, Color Chrome, Highlight/Shadow Tone, and white balance shift settings gets its own named group and look, preferring DR100 frames when 20 or more exist; see [Fujifilm settings](#fujifilm-settings))* |
 | Nikon | Active D-Lighting, Contrast or Saturation set to A |
 | Sony | Dynamic Range Optimizer (any level or Auto) |
 | Panasonic | Intelligent D-Range (Intelligent Exposure on older bodies) |
@@ -78,7 +78,7 @@ sample.
 
 Settings that render in place of the style, or draw over it, take the
 frame out of every group: it was not rendered in that style, so it is
-never used, and the sheet counts it with the raws that have no fixed
+never used, and the menu counts it with the raws that have no fixed
 picture style. So does a style that adapts to the scene itself.
 
 | Camera | Settings that replace the style |
@@ -96,7 +96,7 @@ out of every group too, so a frame is never taken as fixed on a guess.
 ## Fitting a look
 
 1. Open a frame, ideally from the camera you want to fit.
-2. In the **LOOK** section, press **Fit this camera's look…**.
+2. In the **LOOK** section, press **Fit this camera's look...**.
 3. Choose where to look for frames: **Library** (every root of your
    [library](library.md)) or **This folder**. The library is the
    default when you have one, since it holds the most variety. A
@@ -114,6 +114,18 @@ the line under it counts the frames read ("Reading picture styles:
 120 of 800"). A folder outside your library is read from the files
 themselves, which on a network share takes a few seconds for a few
 hundred frames. macOS's `._` files beside the raws are passed over.
+
+In **This folder** scope, greycard also picks up Fujifilm JPEGs
+(`.jpg` or `.jpeg`) saved beside `.RAF` files, such as exports from
+Fujifilm X RAW Studio, when their filename matches the raw's stem
+(`DSCH2175.jpg`) or starts with the stem followed by `_`, `-`, a
+space, or `(` (`DSCH2175_CN.jpg`, `DSCH2175(1).jpg`). Each JPEG is
+checked against its raw's embedded JPEG for the same camera,
+timestamp, uncropped aspect ratio, sRGB color space, and base white
+balance; third-party editor exports are skipped. One raw contributes
+at most once to each style or recipe group, so you can export several
+different film simulations or recipes from the same set of raws into
+one folder and fit each of them in a single run.
 
 Each group's result appears as a line when it is done. When the run
 ends, the new looks are in the LOOK section's list. **Fit** then
@@ -158,8 +170,8 @@ held out. **Stop** ends the run after the frame in hand, or after the
 group whose look is being fitted; the groups already done are kept.
 The run is also a job on the jobs list at the right of the top bar,
 with the same bar and words; the square on its row is the same Stop.
-You can close the sheet while a run is going. It keeps running in the
-background, and opening **Fit this camera's look…** again returns to it.
+You can close the menu while a run is going. It keeps running in the
+background, and opening **Fit this camera's look...** again returns to it.
 
 ### Reading the result
 
@@ -219,22 +231,22 @@ picture on that curve. A look can hold one table for each.
 Each fitted look's row names the curves it has ("per channel · AgX").
 A look with nothing for the open picture's curve is dimmed. If you pick
 it, the section says it is off for this picture and offers **Refit
-under AgX…** (or under per channel). That opens the sheet for just
+under AgX...** (or under per channel). That opens the menu for just
 that look's group, and the run adds a table for the picture's curve
 beside the one the look has.
 
 A refit needs the look's frames in the scope. If none are there, the
-sheet says so and **Fit** stays off.
+menu says so and **Fit** stays off.
 
-A new camera recipe group also carries a pencil button on the sheet so
+A new camera recipe group also carries a pencil button on the menu so
 you can give it a name of your own (such as "Reggie's Portra") before
-its first fit. If you rename an existing fitted look with **Rename…**
+its first fit. If you rename an existing fitted look with **Rename...**
 in the **LOOK** section, later runs for the same camera and style
 update it in place under your name.
 
 ### Removing a look
 
-Pick the look and press **Delete this look…**. The sheet lists its
+Pick the look and press **Delete this look...**. The menu lists its
 files and says how many pictures in this folder (or the library) use
 it. **Move to the trash** removes every table of the look together.
 
@@ -256,6 +268,77 @@ A look fitted by an earlier version is at the top of `looks`. It is
 still read there, and fitting it again replaces it in place. You can
 leave it where it is: moving it into `fitted` makes edits that use it
 show it as missing.
+
+## Fujifilm settings
+
+Fujifilm `.RAF` files carry three separate kinds of camera settings,
+and greycard handles each at its own stage so one fitted look stays
+reusable across shoots:
+
+| Stage | Fujifilm setting | Where it acts |
+|---|---|---|
+| 1. Raw decode | White balance (and WB shift on `X-H2`, `GFX100RF`) | Camera white balance before your sliders |
+| 2. Capture lift | Dynamic Range (`DR200`, `DR400`, `DR Auto`) and D-Range Priority (`Weak`, `Strong`, `Auto`) | Exposure zero and highlight shoulder before your sliders |
+| 3. Fitted look | Film simulation, recipe settings, D-Range Priority tone curve, and unshifted WB shift | Look table at the end of Develop, reusable across DR settings |
+
+- **White balance and white balance shift** run at raw decode, from
+  the raw's own gains. On bodies whose raw already carries the camera's
+  white balance shift (`X-H2` and `GFX100RF`), the shift is not part of
+  the look. On other Fujifilm bodies (such as `GFX 50R`, `X-Pro2`, and
+  `X-Pro1`), the raw opens unshifted, so a nonzero shift counts as part
+  of the recipe (`WB R+x B-y`).
+- **Dynamic Range (`DR200`, `DR400`, `DR Auto`) and D-Range Priority
+  (`Weak`, `Strong`, `Auto`)** are applied per frame as a capture lift
+  before your edit sliders and before the look: `+1` stop into the
+  highlight shoulder for `DR200` and D-Range Priority `Weak` (or `Auto`
+  choosing `Weak`), and `+2` stops for `DR400` and D-Range Priority
+  `Strong` (or `Auto` choosing `Strong`). Fitted looks therefore stay
+  out of the DR setting: a DR100 look applied to lifted DR200 or DR400
+  frames lands close, with slightly brighter highlights on some recipes.
+- **Film simulation and recipe settings** (`Color`, `Color Chrome
+  Effect`, `Color Chrome FX Blue`, `Highlight Tone`, `Shadow Tone`,
+  and, where unshifted in the raw, white balance shift) go into the
+  fitted look. A recipe with 20 or more frames across DR100, DR200, or
+  DR400 gets its own named group, preferring DR100 frames when 20 or
+  more exist. **D-Range Priority** (`Weak`, `Strong`, or `Auto`
+  choosing either) also locks Highlight and Shadow Tone to `0` and
+  applies its own stronger tone curve on top of the capture lift, so it
+  gets its own group in the fit. Spatial settings (`Clarity`, `Grain`,
+  `Sharpness`, `Noise Reduction`) are ignored by the fit.
+
+### What to shoot for a Fujifilm look
+
+- **20 to 40 frames across several folders and lighting conditions.**
+  Include neutral tones (greys, whites, pavement, walls) across
+  brightness levels so the grey check can tell genuine film-simulation
+  toning from an invented cast.
+- **Prefer DR100 when building a look** if you have enough frames.
+  When a recipe has fewer than 20 DR100 frames, lifted DR200 and DR400
+  frames of the same recipe fill the group automatically.
+- **Keep D-Range Priority off** unless you specifically want a separate
+  D-Range Priority look.
+- **Using Fujifilm X RAW Studio afterward:** in **This folder** scope,
+  you can export sRGB JPEGs of other film simulations or recipes beside
+  the `.RAF` files and fit them in one run (see [Fitting a
+  look](#fitting-a-look)). On `X-H2` and `GFX100RF`, start from
+  unshifted raws if you plan to change white balance shift in X RAW
+  Studio.
+
+### What to check before pressing Fit
+
+- Read the group lines in the **Fit this camera's look...** menu
+  before pressing **Fit**: confirm your recipe split out under its own
+  name rather than falling back into the base simulation group with
+  `0 with the adaptive settings off`.
+- Use the pencil button beside a new recipe group in the menu if you
+  want to give it your own name before its first fit.
+- When fitting from X RAW Studio JPEGs in **This folder** scope, keep
+  the exports in sRGB, uncropped, and at the raw's base white balance.
+  Because X RAW Studio leaves the raw's white balance gains untouched,
+  on `X-H2` and `GFX100RF` a raw shot with a white balance shift only
+  pairs with an external JPEG carrying the same shift; an unshifted raw
+  (or any body whose raw opens unshifted) learns any external shift as
+  part of the look.
 
 ## Limits
 

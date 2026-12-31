@@ -617,7 +617,7 @@ pub(crate) mod tests {
         let held = |files: &[PathBuf]| -> Vec<crate::rows::Held> {
             files
                 .iter()
-                .map(|f| crate::rows::from_disk(f, None, Default::default()))
+                .map(|f| crate::rows::from_disk(f, None, &Default::default()))
                 .collect()
         };
         state.borrow_mut().launch.not_reopened = Some(files[2].clone());
@@ -786,7 +786,7 @@ pub(crate) mod tests {
         let held = |files: &[PathBuf]| -> Vec<crate::rows::Held> {
             files
                 .iter()
-                .map(|f| crate::rows::from_disk(f, None, Default::default()))
+                .map(|f| crate::rows::from_disk(f, None, &Default::default()))
                 .collect()
         };
 
@@ -870,7 +870,7 @@ pub(crate) mod tests {
                 settles: false,
             },
         );
-        let canonical = std::fs::canonicalize(&frame).unwrap();
+        let canonical = dunce::canonicalize(&frame).unwrap();
         assert_eq!(
             noted(&config),
             Some(canonical),

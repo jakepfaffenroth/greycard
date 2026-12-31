@@ -5,7 +5,7 @@ use std::sync::atomic::{AtomicBool, Ordering};
 use crate::tr;
 use greycard_edit::geometry::{
     self, Aspect, Crop, FULL_STRENGTH, FourRefused, Geometry, Guide, GuideStroke, GuideTool,
-    Guides, Handle, MAX_ANGLE, MAX_SHEAR, MAX_STRETCH, MAX_TILT,
+    Guides, Handle, MAX_ANGLE, MAX_DESQUEEZE, MAX_SHEAR, MAX_STRETCH, MAX_TILT,
 };
 use slint::{ComponentHandle, Model, ModelRc, VecModel};
 
@@ -28,11 +28,53 @@ pub(crate) fn show_geometry(geometry: &Geometry, app: &App) {
     app.set_geo_stretch(geometry.stretch);
     app.set_geo_shear(geometry.shear);
     app.set_geo_strength(geometry.strength);
+    show_desqueeze(app, geometry.desqueeze);
     set_crop(app, geometry.crop);
     show_aspect(app, geometry.aspect);
     app.set_portrait(geometry.portrait);
     app.set_geo_past_edge(geometry.past_edge);
+    app.set_geo_fill_edge(geometry.fill_edge);
     app.set_aspect_fitted(aspect_key(geometry.aspect).into());
+}
+
+/// Put a desqueeze on the panel: by its name in the list, or as Custom
+/// with its number in the box.
+fn show_desqueeze(app: &App, by: f32) {
+    let named = if by <= 1.0 {
+        "Off".to_string()
+    } else if geometry::SQUEEZES.contains(&by) {
+        by.to_string()
+    } else {
+        app.set_desqueeze_custom(by.to_string().into());
+        "Custom".to_string()
+    };
+    app.set_geo_desqueeze(by.max(1.0));
+    app.set_desqueeze_name(named.into());
+}
+
+/// The panel's desqueeze set to `by`, the crop with it: one held to a
+/// ratio is fitted to it again at the share of the picture it had, and
+/// a free one, or none, stands.
+fn desqueeze_by(app: &App, by: f32) {
+    let was = app.get_geo_desqueeze().max(1.0);
+    app.set_geo_desqueeze(by);
+    if app.get_geo_has_crop() {
+        // The kept area is in the plane's pixels, which are now as many
+        // times more as the picture is longer.
+        app.set_crop_kept_area(app.get_crop_kept_area() * by / was);
+        app.invoke_geometry_changed();
+    } else {
+        app.invoke_view_changed();
+    }
+}
+
+/// A desqueeze as typed: a number from 1 to the most there is, with a
+/// comma for its point where it was typed so, and an `x` or `×` after
+/// it passed over. None for what is no such number.
+fn typed_desqueeze(text: &str) -> Option<f32> {
+    let text = text.trim().trim_end_matches(['x', 'X', '×']).trim_end();
+    let by: f32 = text.replace(',', ".").parse().ok()?;
+    (1.0..=MAX_DESQUEEZE).contains(&by).then_some(by)
 }
 
 /// The guide's kept strokes on the view, two points each: held in
@@ -236,6 +278,7 @@ impl Start {
 pub(crate) fn take_settings(st: &mut State, kept: &settings::Settings) {
     st.develop.crop_start = Start::from_name(&kept.crop_start);
     st.develop.crop_last = kept.crop_last.clone();
+    st.develop.crop_last_portrait = kept.crop_last_portrait;
 }
 
 /// Change the settings file this run writes, now rather than at the
@@ -266,6 +309,38 @@ fn remember_last(st: &mut State, key: String) {
     }
     st.develop.crop_last = key.clone();
     keep_in_file(st, |s| s.crop_last = key);
+}
+
+/// After a ratio picked or the Portrait switch turned: which way up
+/// "Last used" lays its ratio from now on. A crop turned against
+/// the frame's own way (tall on a wide frame, say) is kept that way
+/// up for every frame after; one the frame's own way follows each
+/// frame, as a pick alone always did. Free, Original and a square
+/// read no switch, so they leave it be.
+fn remember_portrait(st: &mut State, app: &App) {
+    let geometry = read_geometry(app);
+    if !matches!(geometry.aspect, Aspect::Ratio { .. }) || geometry.aspect.is_square() {
+        return;
+    }
+    let (sw, sh) = (
+        st.develop.source_size.0 as f32,
+        st.develop.source_size.1 as f32,
+    );
+    let camera = crate::panel::viewport::camera_crop(st);
+    let (pw, ph) = geometry.own_shape(sw, sh, camera);
+    let against = if pw >= 1.0 && ph >= 1.0 {
+        geometry.portrait != (ph > pw)
+    } else {
+        // No size yet to say which way the frame stands: the
+        // switch as the hand left it.
+        true
+    };
+    let way = against.then_some(geometry.portrait);
+    if st.develop.crop_last_portrait == way {
+        return;
+    }
+    st.develop.crop_last_portrait = way;
+    keep_in_file(st, |s| s.crop_last_portrait = way);
 }
 
 /// How the starting aspect went on the panel.
@@ -313,6 +388,14 @@ pub(crate) fn open_under_start(st: &State, app: &App, arrived: bool) -> Laid {
     );
     let camera = crate::panel::viewport::camera_crop(st);
     pick_aspect(app, sw, sh, camera);
+    // Last used turned against the frame it was set on: that way up
+    // here too, whichever way this frame stands.
+    if let (Start::LastUsed, Aspect::Ratio { .. }, Some(portrait)) =
+        (st.develop.crop_start, aspect, st.develop.crop_last_portrait)
+        && !aspect.is_square()
+    {
+        app.set_portrait(portrait);
+    }
     let held = arrived || aspect == Aspect::Original;
     app.set_aspect_held(held);
     if held {
@@ -1074,6 +1157,7 @@ pub(crate) fn read_geometry(app: &App) -> Geometry {
         stretch: app.get_geo_stretch().clamp(-MAX_STRETCH, MAX_STRETCH),
         shear: app.get_geo_shear().clamp(-MAX_SHEAR, MAX_SHEAR),
         strength: app.get_geo_strength().clamp(0.0, FULL_STRENGTH),
+        desqueeze: app.get_geo_desqueeze().clamp(1.0, MAX_DESQUEEZE),
         crop: app.get_geo_has_crop().then(|| Crop {
             x: app.get_geo_crop_x(),
             y: app.get_geo_crop_y(),
@@ -1086,6 +1170,7 @@ pub(crate) fn read_geometry(app: &App) -> Geometry {
         ),
         portrait: app.get_portrait(),
         past_edge: app.get_geo_past_edge(),
+        fill_edge: app.get_geo_fill_edge(),
         decided: false,
     }
 }
@@ -1103,7 +1188,7 @@ fn reset_crop_mode_state(st: &mut State, app: &App) -> bool {
     mid_drag | turning
 }
 
-/// A turn by a drag outside the crop put down mid-drag (crop mode
+/// A turn by a drag from off the photo put down mid-drag (crop mode
 /// left, culling entered, another frame opened): its release then
 /// finds no turn, so the grid and the hold go now. No callback, with
 /// the state borrowed: the rest records the turn as it records a
@@ -1115,6 +1200,28 @@ pub(crate) fn turn_dropped(st: &mut State, app: &App) -> bool {
     app.set_angle_moving(false);
     crate::panel::edit::hold_dropped(app);
     true
+}
+
+/// Whether a point of the view (logical pixels) lies on the photo
+/// itself in crop mode: inside the source's outline as the geometry
+/// turns, tilts, and stretches it, not in a wedge a turn leaves at the
+/// frame's corners, nor on the canvas round it. A drag from there
+/// draws a new crop, through the same mapping its anchor takes, and
+/// one from anywhere else turns the picture.
+fn photo_at(st: &State, app: &App, x: f32, y: f32) -> bool {
+    let (sw, sh) = (
+        st.develop.source_size.0 as f32,
+        st.develop.source_size.1 as f32,
+    );
+    if sw <= 0.0 || sh <= 0.0 {
+        return false;
+    }
+    let geometry = read_geometry(app);
+    let (pw, ph) = geometry.plane_size(sw, sh);
+    let at = view_to_plane(st, app, x, y);
+    let at = (at.0 * pw, at.1 * ph);
+    let (u, v) = geometry.to_source(at, sw, sh);
+    geometry.in_front(at, sw, sh) && (0.0..=sw).contains(&u) && (0.0..=sh).contains(&v)
 }
 
 /// How near the crop's center, in view pixels, the pointer says
@@ -1130,7 +1237,7 @@ fn bearing(center: (f32, f32), at: (f32, f32)) -> Option<f32> {
     (dx.hypot(dy) >= TURN_DEAD_ZONE).then(|| (-dy).atan2(dx).to_degrees())
 }
 
-/// A turn of the picture by a left drag outside the crop, as in
+/// A turn of the picture by a left drag from off the photo, as in
 /// Lightroom: the Angle follows the pointer's sweep about the crop's
 /// center. The center is the one on screen at the press, so a view
 /// refitted to the turning picture does not move the pivot under the
@@ -1292,8 +1399,19 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
         });
     }
-    // A drag outside the crop with Draw in hand or Alt held (or
-    // inside it with either): a fresh crop from the press point, drawn
+    // Read in a binding too (the pointer's shape), so a state held
+    // elsewhere is answered rather than waited on.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_crop_photo_at(move |x, y| {
+            let Some(app) = app_weak.upgrade() else {
+                return false;
+            };
+            state.try_borrow().is_ok_and(|st| photo_at(&st, &app, x, y))
+        });
+    }
+    // A drag from the photo outside the crop, or from anywhere with
+    // Draw in hand or Alt held: a fresh crop from the press point, drawn
     // to the pointer and held to the aspect in force, exactly as the
     // Slint side only calls this once a drag has cleared a few pixels.
     {
@@ -1355,7 +1473,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             }
         });
     }
-    // A left drag outside the crop with no tool in hand turns the
+    // A left drag from off the photo with no tool in hand turns the
     // picture (`Turn`), by the Angle slider's own path: its value set
     // and `geometry-changed` called, the crop refitted there, the grid
     // on while it moves (`angle-moving`), and the hold a slider's drag
@@ -1374,7 +1492,8 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             );
             let turn = Turn::new(center, (x, y), app.get_geo_angle());
             app.set_angle_moving(true);
-            app.global::<crate::SliderHold>().set_held(true);
+            app.global::<crate::SliderHold>()
+                .invoke_hold(crate::AltView::None);
             state.borrow_mut().develop.crop_turn = Some(turn);
         });
     }
@@ -1431,6 +1550,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
     }
     {
         let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_portrait_flipped(move || {
+            if let Some(app) = app_weak.upgrade() {
+                remember_portrait(&mut state.borrow_mut(), &app);
+            }
+        });
+    }
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
         app.on_custom_accepted(move || {
             if let Some(app) = app_weak.upgrade() {
                 keep_typed(&state, &app);
@@ -1453,10 +1580,44 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 )
             };
             if let Some(picked) = pick_aspect(&app, sw, sh, camera) {
-                remember_last(&mut state.borrow_mut(), picked);
+                let mut st = state.borrow_mut();
+                remember_last(&mut st, picked);
+                remember_portrait(&mut st, &app);
             }
             refit_crop(&app, sw, sh, settled, camera);
             app.invoke_view_changed();
+        });
+    }
+    // A desqueeze picked, or typed in the Custom box: a change of the
+    // geometry, which fits a crop held to a ratio again. Custom picked
+    // moves nothing, its box starting from the number in force.
+    {
+        let app_weak = app.as_weak();
+        app.on_desqueeze_picked(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let name = app.get_desqueeze_name();
+            if name == "Custom" {
+                app.set_desqueeze_custom(app.get_geo_desqueeze().to_string().into());
+                return;
+            }
+            desqueeze_by(&app, name.parse().unwrap_or(1.0));
+        });
+    }
+    {
+        let app_weak = app.as_weak();
+        app.on_desqueeze_typed(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            let was = app.get_geo_desqueeze();
+            let by = typed_desqueeze(app.get_desqueeze_custom().as_str()).unwrap_or(was);
+            // What was read, or what is in force when nothing was.
+            app.set_desqueeze_custom(by.to_string().into());
+            if by != was {
+                desqueeze_by(&app, by);
+            }
         });
     }
     // The crop let past the picture's edge, or held on it again. Held
@@ -1504,6 +1665,19 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.invoke_view_changed();
         });
     }
+    // What the crop leaves empty past the edge filled, or black again.
+    {
+        let (state, app_weak) = (state.clone(), app.as_weak());
+        app.on_fill_edge_toggled(move || {
+            let Some(app) = app_weak.upgrade() else {
+                return;
+            };
+            if app.get_geo_fill_edge() {
+                crate::panel::corners::turned_on(&mut state.borrow_mut(), &app);
+            }
+            app.invoke_view_changed();
+        });
+    }
     // A slider let go, an aspect typed and accepted or left: the change
     // is over, and what it does to a Fill may be asked for now
     // (`geometry_held`).
@@ -1527,6 +1701,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.set_geo_stretch(0.0);
             app.set_geo_shear(0.0);
             app.set_geo_strength(FULL_STRENGTH);
+            show_desqueeze(&app, 1.0);
             app.set_geo_turns(0);
             app.set_geo_flip(false);
             set_crop(&app, None);
@@ -1535,6 +1710,7 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             app.set_aspect_fitted("Free".into());
             app.set_portrait(false);
             app.set_geo_past_edge(false);
+            app.set_geo_fill_edge(false);
             app.set_level_mode(false);
             app.set_guide_mode("".into());
             state.borrow_mut().develop.guiding.clear();
@@ -1664,12 +1840,12 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
             // Lines that say nothing (the same line twice, a pair
             // crossing at the center, or four that no turn and shear
             // in range make true) keep the tool in hand, rather than
-            // setting a wrong angle silently. Of four, an upright pair
-            // that was good is kept.
-            let refuse = |why: String, upright: Option<[GuideStroke; 2]>| {
+            // setting a wrong angle silently. Of four, a first two that
+            // were good are kept.
+            let refuse = |why: String, first: Option<[GuideStroke; 2]>| {
                 let mut st = state.borrow_mut();
-                match upright {
-                    Some(pair) => st.develop.guiding.keep_upright(pair),
+                match first {
+                    Some(pair) => st.develop.guiding.keep_first(pair),
                     None => st.develop.guiding.clear(),
                 }
                 show_guide_kept(&st, &app);
@@ -1677,13 +1853,14 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                 app.window().request_redraw();
             };
             let Some(guides) = guides else {
-                // Four lines' upright pair is read as it is drawn,
-                // before two more are asked for.
+                // Four lines' first two are read as they are drawn,
+                // before two more are asked for: of one family or one
+                // of each, but not one line twice.
                 let pair = match state.borrow().develop.guiding.kept[..] {
                     [a, b] => Some([a, b]),
                     _ => None,
                 };
-                if pair.is_some_and(|pair| !now.guides_read(pair, sw, sh)) {
+                if pair.is_some_and(|pair| !now.guides_differ(pair, sw, sh)) {
                     refuse(tr!("the guide needs two different lines"), None);
                     return;
                 }
@@ -1703,21 +1880,21 @@ pub(crate) fn install(app: &App, state: &Rc<Shared>, worker: &Rc<Worker>) {
                         Guide::Horizontal => app.set_geo_horizontal(got.tilt),
                     }
                 }
-                Guides::Four { upright, level } => {
-                    let got = match now.guided_by_four(upright, level, sw, sh) {
+                Guides::Four(lines) => {
+                    let got = match now.guided_by_four(lines, sw, sh) {
                         Ok(got) => got,
                         Err(FourRefused::PastLimits) => {
                             refuse(
                                 // The Four lines guide, past what Angle or Shear can do.
                                 tr!(
-                                    "these lines need more rotation or shear than there is; draw the two upright ones first"
+                                    "these lines need more rotation or shear than there is; draw two upright ones and two level"
                                 ),
                                 None,
                             );
                             return;
                         }
                         Err(why) => {
-                            let kept = (why == FourRefused::Level).then_some(upright);
+                            let kept = (why == FourRefused::Later).then_some([lines[0], lines[1]]);
                             refuse(tr!("the guide needs two different lines"), kept);
                             return;
                         }

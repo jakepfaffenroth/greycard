@@ -1,7 +1,7 @@
 # Simplified Chinese (zh_CN) glossary for greycard's window
 
-This is the glossary of a draft translation that no native speaker has
-read yet. Corrections to it and to the catalog are welcome.
+This is the glossary of a translation a native speaker has read.
+Corrections to it and to the catalog are welcome.
 
 Source of the terms: the Simplified Chinese Lightroom Classic (LrC)
 first, Capture One (C1) and darktable (dt) where LrC has none, and
@@ -208,3 +208,41 @@ English “Develop”, so the Loupe's mode row keeps its width. The verb
 | Settings | 设置 | |
 | Keys | 快捷键 | |
 | Log | 日志 | |
+
+## Terms added in December 2026
+
+| English | Chinese | Why / alternative |
+| --- | --- | --- |
+| Film (heading, module) | 胶片 | |
+| Film stock | 胶片型号 | |
+| Paper / Print film | 相纸 / 拷贝片 | |
+| Negative | 负片 | |
+| Slide (film) | 反转片 | alt. 幻灯片, which reads as a slide show |
+| Film base / base | 片基 | |
+| Sample (the film base) | 取样 | |
+| Black point / White point | 黑场 / 白场 | |
+| Bloom | 泛光 | |
+| Halation | 光晕 | |
+| Diffusion | 柔光 | as the filters are sold |
+| Lens blur | 镜头模糊 | LrC |
+| Focus range | 对焦范围 | |
+| Depth | 深度 | |
+| Curvature | 弯曲度 | |
+| Hot pixels / dead pixels | 热像素 / 坏点 | |
+| Track (GPX) | 轨迹 | |
+| Geotag | 添加地理标记 | |
+| Readout (RGB) | 读数 | |
+| Pin / Unpin (Compare) | 固定 / 取消固定 | |
+| Batch (export queue) | 组 | |
+| Local previews | 本地预览 | |
+| Job | 任务 | |
+| Module | 模块 | |
+| Top bar / Side strips / Menu bar | 顶栏 / 侧栏 / 菜单栏 | |
+| Saved filter | 已保存的过滤条件 | |
+| Caption | 题注 | |
+| Forward / Back | 前进 / 后退 | |
+| Fill (zoom) | 填满窗口 | |
+| Exposure bracket | 包围曝光 | a set of exposures; counted with 组 |
+| Desqueeze | 变形还原 | undoes an anamorphic lens's squeeze |
+| Film format | 画幅 | 35 mm, 120, 4 × 5, 8 × 10 |
+| Merge to one HDR | 合并为一张 HDR 照片 | all frames of several brackets into one picture |

@@ -1,5 +1,5 @@
 // The settings sheet: what belongs to the installation rather than to a
-// picture, over everything until closed, in seven categories down its
+// picture, over everything until closed, in eight categories down its
 // left side, one shown at a time. Each is headings with their rows
 // stood in under them, a rule before every heading but the first.
 // Interface: the scale, which applies at the next start, the theme
@@ -15,6 +15,7 @@
 // says now, since flipping it moves nothing by itself; whether the
 // camera's JPEG beside a raw is a frame of its own; the cache, a line
 // and a bar for the thumbnails and for the previews, and their caps;
+// the missing frames, how many and since when, and their forget;
 // and the network folders' rescan. Editing: whether a raw's new edit
 // starts with its lens corrections on, the aspect an uncropped
 // frame's crop opens at, and the shipped presets put back. Export:
@@ -30,6 +31,10 @@
 import { Theme } from "../theme.slint";
 import { Check } from "carry-list.slint";
 import { BindRow, CacheLine, ModelLine, TabRow, TabSectionRow } from "../structs.slint";
+import { StripLook, StripTiling } from "../stores/strip-look.slint";
+import { GridLook } from "../stores/grid-look.slint";
+import { RatingsAndFlagsDisplay } from "../stores/thumb-look.slint";
+import { ChoiceRow, MenuOption } from "../kit/mod.slint";
 import { Toggle, PanelButton, Segmented, ScrollPane, Meter, Heading, Rule, IconChoice, TextField } from "../controls.slint";
 
 // The Language row's first choice, in the window's language: the Rust
@@ -78,6 +83,84 @@ component BindChip inherits Rectangle {
     }
 }
 
+/// Settings rows for what a thumbnail shows: file names, where ratings and
+/// flags go, and edit badges. The Filmstrip page and the Library page's grid
+/// both use them, each bound to its own look store.
+component ThumbLookRows inherits VerticalLayout {
+    in-out property <bool> names;
+    in-out property <RatingsAndFlagsDisplay> ratings;
+    in-out property <bool> marks;
+    /// Why the thumbnails have no room for lines around the picture, or empty
+    /// when they do. With a reason, File names and Below the frame are
+    /// disabled, a choice of Below shows as On the frame, and the reason is
+    /// said under the choice.
+    in property <string> no-lines;
+    /// The rows' shared label column.
+    in property <length> column;
+    out property <length> label-preferred: max(names-toggle.label-preferred,
+        ratings-row.label-preferred, marks-toggle.label-preferred);
+    /// Emitted after a choice changes, for the host to persist it.
+    callback chosen();
+
+    property <bool> lines: root.no-lines == "";
+    property <RatingsAndFlagsDisplay> ratings-at: !root.lines && root.ratings == RatingsAndFlagsDisplay.below
+        ? RatingsAndFlagsDisplay.photo : root.ratings;
+    property <[MenuOption]> places: [
+        // Settings: where each frame shows its rating and flag
+        { key: "below", label: @tr("Below the frame") },
+        { key: "photo", label: @tr("On the frame") },
+        { key: "hidden", label: @tr("Hidden") },
+    ];
+    spacing: Theme.space-3;
+
+    names-toggle := Toggle {
+        label: @tr("File names");
+        column: root.column;
+        enabled: root.lines;
+        follows: true;
+        checked: root.lines && root.names;
+        toggled => { root.names = !root.names; root.chosen(); }
+    }
+    VerticalLayout {
+        spacing: Theme.space-1;
+        ratings-row := ChoiceRow {
+            label: @tr("Ratings and flags");
+            column: root.column;
+            options: root.places;
+            why-not: [root.no-lines, "", ""];
+            current: root.ratings-at == RatingsAndFlagsDisplay.below ? "below"
+                : root.ratings-at == RatingsAndFlagsDisplay.photo ? "photo" : "hidden";
+            value: root.places[root.ratings-at == RatingsAndFlagsDisplay.below ? 0
+                : root.ratings-at == RatingsAndFlagsDisplay.photo ? 1 : 2].label;
+            selected(c) => {
+                root.ratings = c == "below" ? RatingsAndFlagsDisplay.below : c == "photo" ? RatingsAndFlagsDisplay.photo : RatingsAndFlagsDisplay.hidden;
+                root.chosen();
+            }
+        }
+        if !root.lines: Text {
+            text: root.no-lines;
+            font-size: Theme.font-xs;
+            color: Theme.text-muted;
+            wrap: word-wrap;
+        }
+    }
+    VerticalLayout {
+        spacing: Theme.space-1;
+        marks-toggle := Toggle {
+            label: @tr("Edit badges");
+            column: root.column;
+            checked <=> root.marks;
+            toggled => { root.chosen(); }
+        }
+        Text {
+            text: @tr("Icons for edits, crops, denoising, and collections.");
+            font-size: Theme.font-xs;
+            color: Theme.text-muted;
+            wrap: word-wrap;
+        }
+    }
+}
+
 export component SettingsSheet inherits Rectangle {
     in-out property <bool> settings-open;
     /// The interface's scale, percent of the system's: as typed, taken
@@ -90,7 +173,8 @@ export component SettingsSheet inherits Rectangle {
     in property <int> ui-scale-started;
     in property <bool> ui-scale-by-hand;
     callback ui-scale-changed();
-    /// The palette: "Charcoal", "Grey", "Light", or "Lambda" (`Theme`).
+    /// The palette: "Charcoal", "Grey", "Light", "Lambda", "Studio", or
+    /// "Studio Light" (`Theme`).
     in-out property <string> theme;
     callback theme-changed();
     /// The scroll bars: "Fade" or "Stay", and "Thin", "Medium", or
@@ -129,7 +213,20 @@ export component SettingsSheet inherits Rectangle {
     // return rows: one label width, the longest, so their controls line
     // up.
     property <length> grid-label-w: max(root.label-w, filter-bar-toggle.label-preferred, wheel-resizes-toggle.label-preferred,
-        double-click-measure.preferred-width, library-return-measure.preferred-width);
+        double-click-measure.preferred-width, library-return-measure.preferred-width, grid-thumbs.label-preferred,
+        grid-dividers-toggle.label-preferred);
+    // The filmstrip's rows, sharing one label column.
+    property <length> strip-label-w: max(root.label-w, strip-layout-row.label-preferred,
+        strip-dividers-toggle.label-preferred, strip-thumbs.label-preferred);
+    // Settings, Filmstrip: why a rating can't show below the frame
+    property <string> no-room-below: @tr("Edge-to-edge has no space below the thumbnail.");
+    // The Filmstrip page's choices, by key.
+    property <[MenuOption]> strip-layouts: [
+        // Settings: the filmstrip's three layouts
+        { key: "even", label: @tr("Fixed-width tiles") },
+        { key: "shaped", label: @tr("Flexible-width tiles") },
+        { key: "fitted", label: @tr("Edge-to-edge") },
+    ];
     // Settings: where a double-click on a photo in Library opens it
     property <string> double-click-label: @tr("Double-click opens");
     // Settings: the view Library comes back to from another module
@@ -194,6 +291,9 @@ export component SettingsSheet inherits Rectangle {
     /// Culling's Move on: the next frame after a rating, flag or label.
     in-out property <bool> move-on;
     callback move-on-changed();
+    /// A rating key pressed again clears the rating, as a label's does.
+    in-out property <bool> rating-key-clears;
+    callback rating-key-clears-changed();
     /// "Beside the raw" or "Hidden folder", as the row spells it.
     in-out property <string> sidecar-placement;
     in-out property <bool> xmp-sidecars;
@@ -223,6 +323,11 @@ export component SettingsSheet inherits Rectangle {
     /// sidecar already written keeps its own.
     in-out property <bool> lens-on-new;
     callback lens-on-new-changed();
+    /// The preset unedited raws start from, by its place in the names;
+    /// none's is the first.
+    in property <[string]> default-preset-names;
+    in-out property <int> default-preset-index;
+    callback default-preset-chosen(int);
     in-out property <string> fill-choice;
     in property <[string]> fill-why-not;
     callback fill-chosen(string);
@@ -243,6 +348,7 @@ export component SettingsSheet inherits Rectangle {
     /// The monitor's profile: as the panel's MONITOR section has it.
     in-out property <string> display-profile;
     in-out property <string> display-monitor;
+    in-out property <bool> monitor-follows;
     in property <string> display-file;
     in property <[string]> monitors;
     callback display-changed();
@@ -297,6 +403,12 @@ export component SettingsSheet inherits Rectangle {
     /// The cap in megabytes as typed; taken on Enter or Done.
     in-out property <string> thumb-cache-cap;
     callback thumb-cache-clear();
+    /// The missing frames that can be forgotten: how many (none offers
+    /// nothing), that in words, and what is said under it.
+    in property <int> missing-frames;
+    in property <string> missing-words;
+    in property <string> missing-note;
+    callback missing-forget();
     callback thumb-cache-cap-changed();
     /// The local previews' own cap in megabytes as typed; taken on
     /// Enter or Done.
@@ -379,6 +491,8 @@ export component SettingsSheet inherits Rectangle {
     }
     /// The move asked for and not yet confirmed.
     property <bool> confirming: false;
+    /// The forget of the missing frames asked for and not yet confirmed.
+    property <bool> forgetting: false;
     // Sidecars: the move row's count
     property <string> elsewhere-words: @tr("{n} sidecar" | "{n} sidecars" % root.sidecars-elsewhere);
     property <string> frames-words: root.open-frames == 1
@@ -403,11 +517,11 @@ export component SettingsSheet inherits Rectangle {
     callback dir-clicked(int);
     /// A web page asked for: the host opens it in the browser.
     callback link-clicked(string);
-    property <[string]> categories: ["Interface", "Library", "Editing", "Export", "Models", "Keys", "About"];
+    property <[string]> categories: ["Interface", "Library", "Filmstrip", "Editing", "Export", "Models", "Keys", "About"];
     /// The categories in words, by index: the names above are what is
     /// kept and compared.
     // Settings: the category names on the sheet's left
-    property <[string]> category-words: [@tr("Interface"), @tr("Library"), @tr("Editing"), @tr("Export"), @tr("Models"), @tr("Keys"), @tr("About")];
+    property <[string]> category-words: [@tr("Interface"), @tr("Library"), @tr("Filmstrip"), @tr("Editing"), @tr("Export"), @tr("Models"), @tr("Keys"), @tr("About")];
     property <length> column-w: 132px;
     property <length> pane-w: 456px;
     /// The focus goes to the column: a row left focused in the category
@@ -424,11 +538,12 @@ export component SettingsSheet inherits Rectangle {
     function step(by: int, wrap: bool) {
         let n = root.categories.length;
         let at = root.category == "Library" ? 1
-            : root.category == "Editing" ? 2
-            : root.category == "Export" ? 3
-            : root.category == "Models" ? 4
-            : root.category == "Keys" ? 5
-            : root.category == "About" ? 6
+            : root.category == "Filmstrip" ? 2
+            : root.category == "Editing" ? 3
+            : root.category == "Export" ? 4
+            : root.category == "Models" ? 5
+            : root.category == "Keys" ? 6
+            : root.category == "About" ? 7
             : 0;
         let next = wrap ? Math.mod(at + by + n, n) : Math.clamp(at + by, 0, n - 1);
         root.choose(root.categories[next]);
@@ -447,12 +562,14 @@ export component SettingsSheet inherits Rectangle {
         // bottom edge only and the column stays under the pointer.
         property <length> tallest: min(
             max(column.preferred-height, interface.preferred-height, library.preferred-height,
-                editing.preferred-height, export.preferred-height, models.preferred-height, keys.preferred-height,
+                filmstrip.preferred-height, editing.preferred-height, export.preferred-height,
+                models.preferred-height, keys.preferred-height,
                 about.preferred-height)
                 + done-row.preferred-height,
             root.height - 2 * Theme.space-5);
         height: min(
             max(column.preferred-height, root.category == "Library" ? library.preferred-height
+                : root.category == "Filmstrip" ? filmstrip.preferred-height
                 : root.category == "Editing" ? editing.preferred-height
                 : root.category == "Export" ? export.preferred-height
                 : root.category == "Models" ? models.preferred-height
@@ -605,6 +722,7 @@ export component SettingsSheet inherits Rectangle {
                         min-height: 80px;
                         content-width: root.pane-w;
                         content-height: root.category == "Library" ? library.preferred-height
+                            : root.category == "Filmstrip" ? filmstrip.preferred-height
                             : root.category == "Editing" ? editing.preferred-height
                             : root.category == "Export" ? export.preferred-height
                             : root.category == "Models" ? models.preferred-height
@@ -662,14 +780,18 @@ export component SettingsSheet inherits Rectangle {
                                 HorizontalLayout {
                                     spacing: Theme.space-2;
                                     theme-words := Text { accessible-role: none; text: @tr("Theme"); width: root.interface-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
-                                    theme-row := Segmented {
-                                        height: Theme.input-height;
+                                    theme-box := IconChoice {
+                                        width: 160px;
                                         name: theme-words.text;
-                                        options: ["Charcoal", "Grey", "Light", "Lambda"];
-                                        labels: [@tr("Charcoal"), @tr("Grey"), @tr("theme" => "Light"), "Lambda"];
-                                        current <=> root.theme;
-                                        selected => { root.theme-changed(); }
+                                        options: ["Charcoal", "Grey", "Light", "Lambda", "Studio", "Studio Light"];
+                                        labels: [@tr("Charcoal"), @tr("Grey"), @tr("theme" => "Light"), "Lambda", "Studio", "Studio Light"];
+                                        current: root.theme;
+                                        selected(name) => {
+                                            root.theme = name;
+                                            root.theme-changed();
+                                        }
                                     }
+                                    Rectangle { horizontal-stretch: 1; }
                                 }
                                 HorizontalLayout {
                                     spacing: Theme.space-2;
@@ -821,7 +943,18 @@ export component SettingsSheet inherits Rectangle {
                                         name: monitor-words.text;
                                         options: root.monitors;
                                         current <=> root.display-monitor;
-                                        selected(m) => { root.display-changed(); }
+                                        selected(m) => {
+                                            root.monitor-follows = false;
+                                            root.display-changed();
+                                        }
+                                    }
+                                }
+                                if root.display-profile == "System" && root.monitors.length > 1: HorizontalLayout {
+                                    padding-left: root.label-w + Theme.space-2;
+                                    Toggle {
+                                        label: @tr("Follow the window");
+                                        checked <=> root.monitor-follows;
+                                        toggled => { root.display-changed(); }
                                     }
                                 }
                                 if root.display-profile == "File": HorizontalLayout {
@@ -951,6 +1084,28 @@ export component SettingsSheet inherits Rectangle {
                                     checked <=> root.wheel-resizes;
                                     toggled => { root.wheel-resizes-changed(); }
                                 }
+                                grid-thumbs := ThumbLookRows {
+                                    column: root.grid-label-w + Theme.space-2;
+                                    names <=> GridLook.names;
+                                    ratings <=> GridLook.ratings;
+                                    marks <=> GridLook.marks;
+                                    chosen => { GridLook.chosen(); }
+                                }
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    grid-dividers-toggle := Toggle {
+                                        label: @tr("Divider lines");
+                                        column: root.grid-label-w + Theme.space-2;
+                                        checked <=> GridLook.dividers;
+                                        toggled => { GridLook.chosen(); }
+                                    }
+                                    Text {
+                                        text: @tr("Shows a divider between thumbnails.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
                                 HorizontalLayout {
                                     spacing: Theme.space-2;
                                     double-click-words := Text { accessible-role: none; text: root.double-click-label; width: root.grid-label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
@@ -990,6 +1145,11 @@ export component SettingsSheet inherits Rectangle {
                                     label: @tr("Move on after a rating, flag, or label");
                                     checked <=> root.move-on;
                                     toggled => { root.move-on-changed(); }
+                                }
+                                rating-key-toggle := Toggle {
+                                    label: @tr("Clear a rating by pressing its key again");
+                                    checked <=> root.rating-key-clears;
+                                    toggled => { root.rating-key-clears-changed(); }
                                 }
                             }
                             Rule { }
@@ -1189,6 +1349,58 @@ export component SettingsSheet inherits Rectangle {
                                 }
                             }
                             Rule { }
+                            Heading { text: @tr("MISSING FRAMES"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: Theme.space-2;
+                                Text {
+                                    text: root.missing-words;
+                                    font-size: Theme.font-sm;
+                                    color: Theme.text;
+                                    wrap: word-wrap;
+                                }
+                                if root.missing-note != "": Text {
+                                    text: root.missing-note;
+                                    font-size: Theme.font-xs;
+                                    color: Theme.text-secondary;
+                                    wrap: word-wrap;
+                                }
+                                if root.missing-frames > 0 && !root.forgetting: missing-ask := PanelButton {
+                                    text: @tr("Forget missing frames");
+                                    clicked => { root.forgetting = true; }
+                                }
+                                if root.missing-frames > 0 && root.forgetting: VerticalLayout {
+                                    spacing: Theme.space-2;
+                                    Text {
+                                        text: @tr("Forget {n} missing frame?" | "Forget {n} missing frames?" % root.missing-frames);
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-secondary;
+                                        wrap: word-wrap;
+                                    }
+                                    Text {
+                                        text: @tr("Only the library's records go; no file is touched.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-secondary;
+                                        wrap: word-wrap;
+                                    }
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        PanelButton {
+                                            text: @tr("Cancel");
+                                            clicked => { root.forgetting = false; }
+                                        }
+                                        missing-confirm := PanelButton {
+                                            text: @tr("Forget");
+                                            primary: true;
+                                            clicked => {
+                                                root.forgetting = false;
+                                                root.missing-forget();
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                            Rule { }
                             Heading { text: @tr("NETWORK FOLDERS"); }
                             VerticalLayout {
                                 padding-left: root.indent;
@@ -1225,6 +1437,78 @@ export component SettingsSheet inherits Rectangle {
                                 }
                             }
                         }
+                        filmstrip := VerticalLayout {
+                            visible: root.category == "Filmstrip";
+                            x: 0;
+                            y: 0;
+                            width: root.pane-w;
+                            height: self.preferred-height;
+                            padding: Theme.space-5;
+                            padding-right: Theme.space-5 + Theme.scrollbar-band;
+                            padding-bottom: Theme.space-2;
+                            spacing: root.section-gap;
+                            filmstrip-heading := Heading { text: @tr("LAYOUT"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    strip-layout-row := ChoiceRow {
+                                        // Settings: how the filmstrip lays out its frames
+                                        label: @tr("Layout");
+                                        column: root.strip-label-w + Theme.space-2;
+                                        options: root.strip-layouts;
+                                        current: StripLook.fitted ? "fitted" : StripLook.tiling == StripTiling.even ? "even" : "shaped";
+                                        value: root.strip-layouts[StripLook.tiling == StripTiling.even ? 0 : StripLook.fitted ? 2 : 1].label;
+                                        selected(c) => {
+                                            StripLook.tiling = c == "fitted" ? StripTiling.fitted : c == "even" ? StripTiling.even : StripTiling.shaped;
+                                            StripLook.chosen();
+                                        }
+                                    }
+                                    Text {
+                                        text: StripLook.fitted
+                                            ? @tr("Frames side by side at their own aspect ratio, with no text rows.")
+                                            : StripLook.tiling == StripTiling.even
+                                            ? @tr("Every frame in a tile of the same width.")
+                                            : @tr("Each tile adapts to its frame's aspect ratio.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    strip-dividers-toggle := Toggle {
+                                        label: @tr("Divider lines");
+                                        column: root.strip-label-w + Theme.space-2;
+                                        checked <=> StripLook.dividers;
+                                        toggled => { StripLook.chosen(); }
+                                    }
+                                    Text {
+                                        text: @tr("Shows a divider between thumbnails.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
+                            }
+                            Rule { }
+                            Heading { text: @tr("THUMBNAILS"); }
+                            VerticalLayout {
+                                padding-left: root.indent;
+                                spacing: root.row-gap;
+                                // File names and Below-the-frame ratings are disabled in
+                                // Edge-to-edge mode and restored when switching back to tiles.
+                                strip-thumbs := ThumbLookRows {
+                                    column: root.strip-label-w + Theme.space-2;
+                                    names <=> StripLook.names;
+                                    ratings <=> StripLook.ratings;
+                                    marks <=> StripLook.marks;
+                                    no-lines: StripLook.fitted ? root.no-room-below : "";
+                                    chosen => { StripLook.chosen(); }
+                                }
+                            }
+                        }
                         editing := VerticalLayout {
                             visible: root.category == "Editing";
                             x: 0;
@@ -1239,6 +1523,27 @@ export component SettingsSheet inherits Rectangle {
                             VerticalLayout {
                                 padding-left: root.indent;
                                 spacing: root.row-gap;
+                                VerticalLayout {
+                                    spacing: Theme.space-1;
+                                    HorizontalLayout {
+                                        spacing: Theme.space-2;
+                                        default-preset-words := Text { accessible-role: none; text: @tr("Preset"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
+                                        default-preset := IconChoice {
+                                            name: default-preset-words.text;
+                                            horizontal-stretch: 1;
+                                            by-index: true;
+                                            options: root.default-preset-names;
+                                            current-index <=> root.default-preset-index;
+                                            selected-index(i) => { root.default-preset-chosen(i); }
+                                        }
+                                    }
+                                    Text {
+                                        text: @tr("Unedited raws start from this preset.");
+                                        font-size: Theme.font-xs;
+                                        color: Theme.text-muted;
+                                        wrap: word-wrap;
+                                    }
+                                }
                                 lens-on-new-toggle := Toggle {
                                     label: @tr("Lens corrections on new edits");
                                     checked <=> root.lens-on-new;
@@ -1418,10 +1723,12 @@ export component SettingsSheet inherits Rectangle {
                                     spacing: Theme.space-2;
                                     format-words := Text { accessible-role: none; text: @tr("Format"); width: root.label-w; color: Theme.text; font-size: Theme.font-sm; vertical-alignment: center; }
                                     format-row := Segmented {
-                                        height: Theme.input-height;
                                         name: format-words.text;
-                                        options: ["JPEG", "PNG", "TIFF 8-bit", "TIFF 16-bit", "WebP"];
-                                        labels: ["JPEG", "PNG", @tr("TIFF 8-bit"), @tr("TIFF 16-bit"), "WebP"];
+                                        options: ["JPEG", "PNG", "TIFF 8-bit", "TIFF 16-bit", "WebP", "JPEG XL"];
+                                        labels: ["JPEG", "PNG", @tr("TIFF 8-bit"), @tr("TIFF 16-bit"), "WebP", "JPEG XL"];
+                                        // As the color's below.
+                                        per-row: 3;
+                                        option-height: Theme.input-height - 6px;
                                         current <=> root.export-format;
                                     }
                                 }

@@ -57,6 +57,20 @@ fn draw_setup(app: &App) -> (Rc<crate::Shared>, slint::LogicalPosition) {
     (state, base)
 }
 
+/// The view put so [`local`] holds under the panel's geometry: a turn's
+/// frame starts off the plane's own corner, and the center takes that up.
+fn plane_in_place(app: &App, state: &Rc<crate::Shared>) {
+    let origin = super::read_geometry(app).bounds(SW, SH).origin;
+    state.borrow_mut().develop.center = (-origin.0, -origin.1);
+}
+
+/// What the window says of a point of the plane at fraction `f`: on the
+/// photo, or off it.
+fn on_photo(app: &App, f: (f32, f32)) -> bool {
+    let (x, y) = local(app, f);
+    app.invoke_crop_photo_at(x, y)
+}
+
 /// The window position (logical pixels) of a point of the plane
 /// at fraction `f`: what a test presses or drags to, to land on a
 /// fraction it chose.
@@ -65,8 +79,8 @@ fn at(app: &App, base: slint::LogicalPosition, f: (f32, f32)) -> (f32, f32) {
     (base.x + p.0, base.y + p.1)
 }
 
-/// Alt held through a [`drag`]: outside the crop, as inside it, a
-/// fresh crop drawn rather than the picture turned.
+/// Alt held through a [`drag`]: off the photo, as inside the crop, a
+/// fresh crop drawn rather than the picture turned or the crop moved.
 fn draw(app: &App, path: &[(f32, f32)]) {
     let alt: slint::SharedString = slint::platform::Key::Alt.into();
     app.window()
@@ -204,19 +218,259 @@ fn a_press_in_a_corner_a_turn_cut_away_is_pulled_onto_the_picture() {
     assert!(w > 0.0 && h > 0.0 && w < 0.6 && h < 0.5, "{w} by {h}");
 }
 
+/// A click outside the crop zooms, on the shaded photo as off it, held
+/// still or slipped by no more than the four pixels a drag must clear:
+/// no crop, no turn, and no step in the history. One pixel more draws,
+/// and no smaller than the least a crop may be.
 #[test]
 fn a_plain_click_outside_the_crop_still_zooms() {
+    let (app, state, _worker, base) = turn_setup(1);
+    rest();
+    let steps = state.borrow().sidecars[0].history.len();
+    let zooms = Rc::new(std::cell::Cell::new(0));
+    let n = zooms.clone();
+    app.on_toggle_zoom(move |_, _| n.set(n.get() + 1));
+    let mut want = 0;
+    for f in [(0.05, 0.05), (-0.1, 0.1)] {
+        let (x, y) = at(&app, base, f);
+        for slip in [(0.0, 0.0), (3.0, 2.0), (-4.0, 4.0)] {
+            drag(&app, &[(x, y), (x + slip.0, y + slip.1)]);
+            want += 1;
+            assert_eq!(zooms.get(), want, "from {f:?}, slipped {slip:?}");
+        }
+    }
+    rest();
+    crop_is(&app, [0.4, 0.4, 0.2, 0.2]);
+    assert_eq!(app.get_geo_angle(), 0.0);
+    {
+        let st = state.borrow();
+        assert_eq!(st.sidecars[0].history.len(), steps, "no step");
+        assert!(st.develop.crop_draw.is_none());
+        assert!(st.develop.crop_turn.is_none());
+    }
+    let (x, y) = at(&app, base, (0.05, 0.05));
+    drag(&app, &[(x, y), (x + 5.0, y)]);
+    assert_eq!(zooms.get(), want, "a drag is no click");
+    let least = greycard_edit::geometry::MIN_CROP * SH;
+    let (w, h) = (app.get_geo_crop_w() * SW, app.get_geo_crop_h() * SH);
+    assert!(w > least - 0.01 && h > least - 0.01, "{w} by {h}");
+    assert!((app.get_geo_crop_x() - 0.05).abs() < 5e-3, "drawn there");
+}
+
+/// A crop drawn from the photo and carried past the frame stops at its
+/// edge; carried into a wedge a turn leaves, it is held on the photo, or
+/// goes to the pointer where the crop is let past.
+#[test]
+fn a_crop_drawn_off_the_photo_is_held_on_it_unless_let_past() {
+    for past_edge in [false, true] {
+        let app = window(1);
+        let (state, base) = draw_setup(&app);
+        app.set_geo_past_edge(past_edge);
+        let p = |f| at(&app, base, f);
+        drag(&app, &[p((0.3, 0.3)), p((0.1, 0.1)), p((-0.1, 0.1))]);
+        crop_is(&app, [0.0, 0.1, 0.3, 0.2]);
+        assert_eq!(app.get_geo_angle(), 0.0, "not turned off the photo");
+        app.set_geo_angle(20.0);
+        plane_in_place(&app, &state);
+        crop_at(&app, [0.4, 0.4, 0.2, 0.2]);
+        drag(&app, &[p((0.5, 0.3)), p((0.3, 0.2)), p((0.02, 0.02))]);
+        let g = super::read_geometry(&app);
+        let crop = g.crop.expect("a crop");
+        assert_eq!(g.fits(&crop, SW, SH), !past_edge, "{crop:?}");
+        if past_edge {
+            crop_is(&app, [0.02, 0.02, 0.48, 0.28]);
+        }
+    }
+}
+
+/// A plain drag from the photo outside the crop draws a new one from
+/// the press, held to the aspect as Draw's is, turns nothing, and is
+/// one step in the history.
+#[test]
+fn a_drag_on_the_photo_outside_the_crop_draws_a_new_one_in_one_step() {
+    let (app, state, _worker, base) = turn_setup(1);
+    rest();
+    let steps = state.borrow().sidecars[0].history.len();
+    let p = |f| at(&app, base, f);
+    drag(&app, &[p((0.05, 0.05)), p((0.2, 0.3)), p((0.35, 0.75))]);
+    crop_is(&app, [0.05, 0.05, 0.3, 0.7]);
+    assert_eq!(app.get_geo_angle(), 0.0, "not turned");
+    assert!(state.borrow().develop.crop_draw.is_none(), "let go");
+    assert!(!app.get_crop_draw_armed());
+    rest();
+    assert_eq!(state.borrow().sidecars[0].history.len(), steps + 1);
+    app.set_aspect_name("1:1".into());
+    crop_at(&app, [0.4, 0.4, 0.2, 0.2]);
+    drag(&app, &[p((0.05, 0.05)), p((0.09, 0.45))]);
+    let (w, h) = (app.get_geo_crop_w() * SW, app.get_geo_crop_h() * SH);
+    assert!((w - h).abs() < 1.0, "{w} by {h} is not square");
+}
+
+/// What is the photo and what is off it follows the outline as the
+/// picture is turned, tilted, and stretched: a press in the wedge a turn
+/// leaves inside the frame turns the picture, and one on the photo past
+/// its unturned edge draws.
+#[test]
+fn the_photo_drawn_on_follows_its_turned_outline() {
+    // The wedge at the top left of a 20° turn, and the top corner of
+    // the turned photo, above the plane's own edge.
+    let wedge = (0.02, 0.02);
+    for past_edge in [false, true] {
+        let app = window(1);
+        let (state, base) = draw_setup(&app);
+        app.set_geo_past_edge(past_edge);
+        app.set_geo_angle(20.0);
+        plane_in_place(&app, &state);
+        let g = super::read_geometry(&app);
+        let (pw, ph) = g.plane_size(SW, SH);
+        let above = [(8.0, 8.0), (SW - 8.0, 8.0)]
+            .map(|s| g.to_plane(s, SW, SH))
+            .into_iter()
+            .find(|p| p.1 < -5.0)
+            .expect("a corner above the plane");
+        let above = (above.0 / pw, above.1 / ph);
+        assert!(!on_photo(&app, wedge));
+        assert!(on_photo(&app, above));
+        let p = |f| at(&app, base, f);
+        let (x, y) = p(wedge);
+        drag(&app, &[(x, y), (x + 20.0, y - 20.0)]);
+        assert_ne!(app.get_geo_angle(), 20.0, "the wedge turns");
+        app.set_geo_angle(20.0);
+        plane_in_place(&app, &state);
+        crop_at(&app, [0.4, 0.4, 0.2, 0.2]);
+        drag(&app, &[p(above), p((0.5, 0.3))]);
+        assert_eq!(app.get_geo_angle(), 20.0, "the photo draws");
+        assert!(app.get_geo_crop_y() < 0.3, "{}", app.get_geo_crop_y());
+        assert!(
+            (app.get_geo_crop_y() + app.get_geo_crop_h() - 0.3).abs() < 0.02,
+            "down to the pointer"
+        );
+    }
+    // Every geometry agrees with the map from the source: a point just
+    // inside the outline is on the photo, one just outside it is not.
+    type Set = fn(&App);
+    let cases: [(&str, Set); 5] = [
+        ("turned", |a| a.set_geo_angle(-12.0)),
+        ("a quarter and turned", |a| {
+            a.set_geo_turns(1);
+            a.set_geo_angle(7.0);
+        }),
+        ("flipped and turned", |a| {
+            a.set_geo_flip(true);
+            a.set_geo_angle(9.0);
+        }),
+        ("tilted", |a| a.set_geo_vertical(40.0)),
+        ("desqueezed", |a| a.set_geo_desqueeze(1.33)),
+    ];
+    for (case, set) in cases {
+        let app = window(1);
+        let (state, _base) = draw_setup(&app);
+        set(&app);
+        plane_in_place(&app, &state);
+        let g = super::read_geometry(&app);
+        for t in [0.1f32, 0.5, 0.9] {
+            for (edge, out) in [
+                ((t * SW, 0.0), (0.0, -1.0)),
+                ((t * SW, SH), (0.0, 1.0)),
+                ((0.0, t * SH), (-1.0, 0.0)),
+                ((SW, t * SH), (1.0, 0.0)),
+            ] {
+                for (by, on) in [(-3.0f32, true), (3.0, false)] {
+                    let s = (edge.0 + out.0 * by, edge.1 + out.1 * by);
+                    let r = g.to_plane(s, SW, SH);
+                    assert_eq!(
+                        on_photo(&app, (r.0 / SW, r.1 / SH)),
+                        on,
+                        "{case}: source point {s:?}"
+                    );
+                }
+            }
+        }
+    }
+}
+
+/// A press that just misses the crop takes the side or the corner it
+/// missed, all along each side; past that reach it draws, and just
+/// inside a side it moves the crop.
+#[test]
+fn a_near_miss_of_the_crop_resizes_it() {
     let app = window(1);
     let (_state, base) = draw_setup(&app);
-    let zoomed = Rc::new(RefCell::new(false));
-    let counted = zoomed.clone();
-    app.on_toggle_zoom(move |_, _| *counted.borrow_mut() = true);
-    let press = at(&app, base, (0.05, 0.05));
-    crate::testing::click(&app, press.0, press.1);
-    assert!(*zoomed.borrow(), "a click under the threshold still zooms");
-    // And the crop is untouched: a click drew nothing.
-    assert_eq!(app.get_geo_crop_x(), 0.4);
-    assert_eq!(app.get_geo_crop_w(), 0.2);
+    let pressed = Rc::new(RefCell::new(Vec::new()));
+    {
+        let pressed = pressed.clone();
+        app.on_crop_pressed(move |i| pressed.borrow_mut().push(i));
+    }
+    // The view held still under the clicks that miss.
+    app.on_toggle_zoom(|_, _| {});
+    let (l, t) = (base.x + app.get_crop_left(), base.y + app.get_crop_top());
+    let (w, h) = (app.get_crop_width(), app.get_crop_height());
+    let (r, b) = (l + w, t + h);
+    let (qx, qy) = (l + w * 0.3, t + h * 0.3);
+    for (at, want) in [
+        ((qx, t - 15.0), Some(1)),
+        ((r + 15.0, qy), Some(3)),
+        ((qx, b + 15.0), Some(5)),
+        ((l - 15.0, qy), Some(7)),
+        ((l - 15.0, t - 15.0), Some(0)),
+        ((r + 15.0, t - 15.0), Some(2)),
+        ((r + 15.0, b + 15.0), Some(4)),
+        ((l - 15.0, b + 15.0), Some(6)),
+        ((qx, t + 4.0), Some(8)),
+        ((l + 4.0, qy), Some(8)),
+        ((qx, t - 17.0), None),
+        ((r + 17.0, qy), None),
+        ((l - 17.0, t - 17.0), None),
+    ] {
+        pressed.borrow_mut().clear();
+        crate::testing::click(&app, at.0, at.1);
+        assert_eq!(pressed.borrow().first().copied(), want, "at {at:?}");
+    }
+    // And the drag resizes: the left side alone, the rest left be.
+    let app = window(1);
+    let (_state, base) = draw_setup(&app);
+    let (x, y) = at(&app, base, (0.4, 0.45));
+    drag(&app, &[(x - 12.0, y), (x - 32.0, y), (x - 52.0, y)]);
+    crop_is(&app, [0.3, 0.4, 0.3, 0.2]);
+    assert_eq!(app.get_geo_angle(), 0.0);
+    // Two pixels farther out than the last that resizes, it draws.
+    let app = window(1);
+    let (_state, base) = draw_setup(&app);
+    let (x, y) = at(&app, base, (0.4, 0.45));
+    drag(&app, &[(x - 17.0, y), (x - 57.0, y - 60.0)]);
+    crop_is(&app, [0.2575, 0.25, 0.1, 0.2]);
+}
+
+/// Zoomed in until the photo covers the view there is no canvas to turn
+/// it by: every press outside the crop draws, to the view's very edge.
+#[test]
+fn a_photo_past_the_view_leaves_nothing_to_turn_by() {
+    let app = window(1);
+    let (state, base) = draw_setup(&app);
+    let (vw, vh) = (app.get_view_width() as f32, app.get_view_height() as f32);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.zoom = 8.0;
+        st.develop.image_size = (SW as u32, SH as u32);
+        st.develop.center = (SW / 2.0, SH / 2.0);
+    }
+    assert!(vw < 8.0 * SW && vh < 8.0 * SH);
+    for f in [(0.0, 0.0), (1.0, 0.0), (0.0, 1.0), (1.0, 1.0)] {
+        let scale = app.window().scale_factor();
+        assert!(
+            app.invoke_crop_photo_at(f.0 * vw / scale, f.1 * vh / scale),
+            "{f:?}"
+        );
+    }
+    drag(
+        &app,
+        &[
+            (base.x + 2.0, base.y + 40.0),
+            (base.x + 60.0, base.y + 90.0),
+        ],
+    );
+    assert_eq!(app.get_geo_angle(), 0.0, "not turned");
+    assert!(app.get_geo_crop_w() < 0.1, "drawn");
 }
 
 /// Under the crop tool a middle drag pans, from the crop's body as
@@ -283,6 +537,491 @@ fn a_middle_drag_pans_under_the_crop() {
     crate::testing::click_with(&app, middle, x, y);
     assert_eq!(state.borrow().develop.zoom, 2.0);
     assert_eq!(app.get_geo_crop_x(), 0.4, "the crop untouched");
+}
+
+/// Space pressed, held (its repeats), or let go on the window's keys.
+fn space(app: &App, kind: char) {
+    use slint::platform::WindowEvent;
+    let text: slint::SharedString = " ".into();
+    app.window().dispatch_event(match kind {
+        'p' => WindowEvent::KeyPressed { text },
+        'r' => WindowEvent::KeyPressRepeated { text },
+        _ => WindowEvent::KeyReleased { text },
+    });
+}
+
+/// [`turn_setup`] with the picture's size known, so a drag pans, and
+/// the history at rest.
+fn hand_setup() -> (
+    App,
+    Rc<crate::Shared>,
+    Rc<crate::worker::Worker>,
+    slint::LogicalPosition,
+) {
+    let (app, state, worker, base) = turn_setup(1);
+    {
+        let mut st = state.borrow_mut();
+        st.develop.image_size = (SW as u32, SH as u32);
+        // Where `local` has the plane, so all of it can be pressed.
+        st.develop.center = (0.0, 0.0);
+    }
+    rest();
+    (app, state, worker, base)
+}
+
+/// Space held over the crop, a left drag from `from` (a fraction of
+/// the plane): it pans by the drag, moves, turns, and draws nothing,
+/// makes no step, and its release does not zoom.
+#[track_caller]
+fn space_drag_pans(from: (f32, f32)) {
+    let (app, state, _worker, base) = hand_setup();
+    let steps = state.borrow().sidecars[0].history.len();
+    let before = state.borrow().develop.center;
+    let (x, y) = at(&app, base, from);
+    space(&app, 'p');
+    space(&app, 'r');
+    drag(&app, &[(x, y), (x + 10.0, y), (x + 40.0, y + 20.0)]);
+    space(&app, 'r');
+    space(&app, 'u');
+    rest();
+    crop_is(&app, [0.4, 0.4, 0.2, 0.2]);
+    assert_eq!(app.get_geo_angle(), 0.0, "not turned");
+    let st = state.borrow();
+    assert_eq!(
+        st.develop.center,
+        (before.0 - 40.0, before.1 - 20.0),
+        "panned by the drag"
+    );
+    assert_eq!(st.develop.zoom, 1.0, "a hold that panned does not zoom");
+    assert_eq!(st.sidecars[0].history.len(), steps, "no step");
+    assert!(app.get_crop_mode(), "the crop is still open");
+}
+
+#[test]
+fn space_and_a_drag_inside_the_crop_pans() {
+    space_drag_pans((0.5, 0.5));
+}
+
+#[test]
+fn space_and_a_drag_outside_the_crop_pans() {
+    space_drag_pans((0.1, 0.1));
+}
+
+#[test]
+fn space_and_a_drag_on_a_corner_or_an_edge_of_the_crop_pans() {
+    space_drag_pans((0.6, 0.6));
+    space_drag_pans((0.4, 0.5));
+}
+
+/// Draw, the level, and a guide in hand: Space's drag pans and each is
+/// still in hand after, to draw as before.
+#[test]
+fn space_and_a_drag_pans_over_draw_the_level_and_a_guide() {
+    let (app, state, _worker, base) = hand_setup();
+    let (x, y) = at(&app, base, (0.5, 0.5));
+    let path = [(x, y), (x + 10.0, y), (x + 40.0, y + 20.0)];
+    let pans = |what: &str| {
+        let before = state.borrow().develop.center;
+        space(&app, 'p');
+        drag(&app, &path);
+        space(&app, 'u');
+        let st = state.borrow();
+        assert_eq!(
+            st.develop.center,
+            (before.0 - 40.0, before.1 - 20.0),
+            "{what}"
+        );
+        assert_eq!(st.develop.zoom, 1.0, "{what}");
+    };
+    app.set_crop_draw_armed(true);
+    pans("Draw");
+    assert!(app.get_crop_draw_armed(), "Draw still in hand");
+    crop_is(&app, [0.4, 0.4, 0.2, 0.2]);
+    app.set_level_mode(true);
+    pans("the level");
+    assert!(app.get_level_mode(), "the level still in hand");
+    assert_eq!(app.get_geo_angle(), 0.0);
+    app.set_level_mode(false);
+    let strokes = Rc::new(std::cell::Cell::new(0));
+    let n = strokes.clone();
+    app.on_guide_stroke(move |_, _, _, _| n.set(n.get() + 1));
+    app.set_guide_mode("Vertical".into());
+    pans("a guide");
+    assert_eq!(strokes.get(), 0, "no stroke");
+    drag(&app, &path);
+    assert_eq!(strokes.get(), 1, "the guide draws again");
+}
+
+/// In the crop a tap of Space zooms once, at its release, and a held
+/// one too, however often the key repeats; Shift taken meanwhile does
+/// not lose the release.
+#[test]
+fn space_tapped_or_held_in_the_crop_zooms_once() {
+    use slint::platform::{Key, WindowEvent};
+    let (app, _state, _worker, base) = hand_setup();
+    let zooms = Rc::new(std::cell::Cell::new(0));
+    let n = zooms.clone();
+    app.on_zoom_key(move |_| n.set(n.get() + 1));
+    space(&app, 'p');
+    assert_eq!(zooms.get(), 0, "it waits for the release");
+    space(&app, 'u');
+    assert_eq!(zooms.get(), 1, "a tap");
+    space(&app, 'p');
+    for _ in 0..4 {
+        space(&app, 'r');
+    }
+    space(&app, 'u');
+    assert_eq!(zooms.get(), 2, "a hold");
+    let shift: slint::SharedString = Key::Shift.into();
+    space(&app, 'p');
+    app.window().dispatch_event(WindowEvent::KeyPressed {
+        text: shift.clone(),
+    });
+    space(&app, 'u');
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text: shift });
+    assert_eq!(zooms.get(), 3, "let go with Shift held");
+    let (x, y) = at(&app, base, (0.5, 0.5));
+    drag(&app, &[(x, y), (x + 20.0, y)]);
+    assert!(app.get_geo_crop_x() > 0.4, "the hand is put down");
+}
+
+/// Shift is no hand in the crop: its drag inside still moves the crop.
+#[test]
+fn shift_is_no_hand_in_the_crop() {
+    use slint::platform::{Key, WindowEvent};
+    let (app, state, _worker, base) = hand_setup();
+    let before = state.borrow().develop.center;
+    let text: slint::SharedString = Key::Shift.into();
+    app.window()
+        .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+    let (x, y) = at(&app, base, (0.5, 0.5));
+    drag(&app, &[(x, y), (x + 20.0, y)]);
+    app.window()
+        .dispatch_event(WindowEvent::KeyReleased { text });
+    assert!(app.get_geo_crop_x() > 0.4, "moved");
+    assert_eq!(state.borrow().develop.center, before);
+}
+
+/// Space pressed in the middle of a drag of the crop's body, a corner,
+/// a crop drawn, a turn, or Draw: the drag goes on as without it, and
+/// the release of the key does not zoom under it.
+#[test]
+fn space_in_a_crop_drag_leaves_it_be() {
+    let end = |with: bool, from: (f32, f32), draw: bool| {
+        let (app, state, _worker, base) = hand_setup();
+        app.set_crop_draw_armed(draw);
+        let before = state.borrow().develop.center;
+        let (x, y) = at(&app, base, from);
+        press_through(&app, &[(x, y), (x + 10.0, y)]);
+        if with {
+            space(&app, 'p');
+            space(&app, 'r');
+        }
+        let p = |dx: f32| slint::LogicalPosition::new(x + dx, y);
+        let to = |dx: f32| slint::platform::WindowEvent::PointerMoved { position: p(dx) };
+        app.window().dispatch_event(to(20.0));
+        if with {
+            space(&app, 'u');
+        }
+        app.window().dispatch_event(to(30.0));
+        release_at(&app, (x + 30.0, y));
+        let st = state.borrow();
+        assert_eq!((st.develop.center, st.develop.zoom), (before, 1.0));
+        (
+            app.get_geo_crop_x(),
+            app.get_geo_crop_w(),
+            app.get_geo_angle(),
+        )
+    };
+    for (from, draw) in [
+        ((0.5, 0.5), false),
+        ((0.5, 0.1), false),
+        ((-0.1, 0.1), false),
+        ((0.4, 0.4), false),
+        ((0.5, 0.5), true),
+    ] {
+        let plain = end(false, from, draw);
+        assert_ne!(plain, (0.4, 0.2, 0.0), "the drag did something");
+        assert_eq!(end(true, from, draw), plain, "from {from:?}, Draw {draw}");
+    }
+}
+
+/// Space let go before the button: the pan goes on to the button's
+/// release, as over the other tools, and the crop is dragged again
+/// after it.
+#[test]
+fn a_pan_over_the_crop_outlives_space() {
+    let (app, state, _worker, base) = hand_setup();
+    let before = state.borrow().develop.center;
+    let (x, y) = at(&app, base, (0.5, 0.5));
+    space(&app, 'p');
+    press_through(&app, &[(x, y), (x + 10.0, y)]);
+    space(&app, 'u');
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+            position: slint::LogicalPosition::new(x + 30.0, y),
+        });
+    release_at(&app, (x + 30.0, y));
+    assert_eq!(state.borrow().develop.center, (before.0 - 30.0, before.1));
+    assert_eq!(state.borrow().develop.zoom, 1.0);
+    crop_is(&app, [0.4, 0.4, 0.2, 0.2]);
+    // The crop went with the picture.
+    drag(&app, &[(x + 30.0, y), (x + 50.0, y)]);
+    assert!(app.get_geo_crop_x() > 0.4, "the crop moves again");
+}
+
+/// The Angle slider given the keys, by a press on its label.
+fn take_angle(app: &App) {
+    let (x, y) = crate::testing::slider_label(app, "RotateSection::angle");
+    crate::testing::click(app, x, y);
+    assert_ne!(
+        app.global::<crate::SliderKeys>().get_holder(),
+        0,
+        "the slider has the keys"
+    );
+}
+
+/// With the Angle slider holding the keys, Space over the crop is the
+/// hand all the same, and its tap still zooms once, at the release.
+/// The slider keeps the keys through both, so an arrow after is its
+/// own and steps no frame.
+#[test]
+fn space_is_the_hand_in_the_crop_and_leaves_its_slider_the_keys() {
+    use slint::platform::Key;
+    let (app, state, _worker, base) = turn_setup(2);
+    state.borrow_mut().develop.image_size = (SW as u32, SH as u32);
+    state.borrow_mut().develop.center = (0.0, 0.0);
+    rest();
+    let zooms = Rc::new(std::cell::Cell::new(0));
+    let n = zooms.clone();
+    app.on_zoom_key(move |_| n.set(n.get() + 1));
+    take_angle(&app);
+    let arrow = |after: &str| {
+        let angle = app.get_geo_angle();
+        crate::testing::press(&app, Key::RightArrow);
+        assert!(app.get_geo_angle() > angle, "{after}: the arrow turns");
+        assert_eq!(app.get_selected(), 0, "{after}: and steps no frame");
+    };
+    arrow("at first");
+    space(&app, 'p');
+    space(&app, 'r');
+    assert_eq!(zooms.get(), 0, "it waits for the release");
+    space(&app, 'u');
+    assert_eq!(zooms.get(), 1, "a tap");
+    arrow("a tap");
+
+    let (before, crop, angle) = (
+        state.borrow().develop.center,
+        app.get_geo_crop_x(),
+        app.get_geo_angle(),
+    );
+    let (x, y) = at(&app, base, (0.5, 0.5));
+    space(&app, 'p');
+    space(&app, 'r');
+    drag(&app, &[(x, y), (x + 10.0, y), (x + 40.0, y)]);
+    space(&app, 'u');
+    assert_eq!(state.borrow().develop.center, (before.0 - 40.0, before.1));
+    assert_eq!(zooms.get(), 1, "a hold that panned does not zoom");
+    assert_eq!((app.get_geo_crop_x(), app.get_geo_angle()), (crop, angle));
+    // The pointer moving on over the crop, and out of it and back,
+    // leaves the slider the keys too, until a press on the picture.
+    let to = |x: f32, y: f32| {
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(x, y),
+            });
+        slint::platform::update_timers_and_animations();
+    };
+    to(x + 45.0, y);
+    arrow("a pan, and a move");
+    let (ox, oy) = at(&app, base, (0.1, 0.1));
+    to(ox, oy);
+    to(x + 45.0, y);
+    arrow("a pan, and a move out and back");
+}
+
+/// The zoom on a chord a focused switch passes on (Space it keeps):
+/// its release is the switch's, so it zooms at once, however often it
+/// is pressed, and puts no hand up over the crop.
+#[test]
+fn a_zoom_a_switch_passes_on_puts_no_hand_up() {
+    use slint::platform::{Key, WindowEvent};
+    let (app, state, _worker, base) = hand_setup();
+    crate::keys::set_for_tests("zoom-1to1", "Ctrl+K");
+    let zooms = Rc::new(std::cell::Cell::new(0));
+    let n = zooms.clone();
+    app.on_zoom_key(move |_| n.set(n.get() + 1));
+    let on = app.get_geo_past_edge();
+    let (p, size) = crate::testing::by_id(&app, "CropSection::past-edge-toggle");
+    crate::testing::click(&app, p.x + 10.0, p.y + size.height / 2.0);
+    assert_ne!(app.get_geo_past_edge(), on, "the switch took the click");
+    let ctrl: slint::SharedString = Key::Control.into();
+    for taps in 1..=2 {
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: ctrl.clone() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyPressed { text: "k".into() });
+        assert_eq!(zooms.get(), taps, "at once");
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: "k".into() });
+        app.window()
+            .dispatch_event(WindowEvent::KeyReleased { text: ctrl.clone() });
+        assert_eq!(zooms.get(), taps, "and no more");
+    }
+    let (before, left) = (state.borrow().develop.center, app.get_geo_crop_x());
+    let (x, y) = at(&app, base, (0.5, 0.5));
+    drag(&app, &[(x, y), (x + 20.0, y)]);
+    assert_eq!(state.borrow().develop.center, before, "no pan");
+    assert!(app.get_geo_crop_x() > left, "the crop moves");
+    crate::keys::reset_for_tests();
+}
+
+/// The window left with Space held under the slider: the release is
+/// never heard, and the hand is not left up.
+#[test]
+fn the_window_left_puts_the_sliders_hand_down() {
+    use slint::platform::WindowEvent;
+    let (app, _state, _worker, base) = hand_setup();
+    take_angle(&app);
+    space(&app, 'p');
+    app.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(false));
+    slint::platform::update_timers_and_animations();
+    app.window()
+        .dispatch_event(WindowEvent::WindowActiveChanged(true));
+    slint::platform::update_timers_and_animations();
+    let (x, y) = at(&app, base, (0.5, 0.5));
+    drag(&app, &[(x, y), (x + 20.0, y)]);
+    assert!(app.get_geo_crop_x() > 0.4, "the crop moves");
+}
+
+/// The crop left with Space held, by Esc or by Done: the release does
+/// not zoom the view it was closed to.
+#[test]
+fn the_crop_left_with_space_held_zooms_nothing() {
+    for done in [false, true] {
+        let (app, _state, _worker, base) = hand_setup();
+        let zooms = Rc::new(std::cell::Cell::new(0));
+        let n = zooms.clone();
+        app.on_zoom_key(move |_| n.set(n.get() + 1));
+        space(&app, 'p');
+        if done {
+            crate::testing::click_id(&app, "CropSection::crop-done-button");
+        } else {
+            crate::testing::press(&app, slint::platform::Key::Escape);
+        }
+        assert!(!app.get_crop_mode(), "left, done {done}");
+        space(&app, 'r');
+        space(&app, 'u');
+        assert_eq!(zooms.get(), 0, "done {done}");
+        assert!(!app.get_crop_mode(), "still left, done {done}");
+        // The keys back from the button to the picture.
+        let (x, y) = at(&app, base, (0.5, 0.5));
+        app.window()
+            .dispatch_event(slint::platform::WindowEvent::PointerMoved {
+                position: slint::LogicalPosition::new(x, y),
+            });
+        space(&app, 'p');
+        space(&app, 'u');
+        assert_eq!(zooms.get(), 1, "the next tap zooms, done {done}");
+    }
+}
+
+/// Under the hand the wheel still zooms and a middle drag still pans.
+#[test]
+fn the_wheel_and_a_middle_drag_work_under_the_crops_hand() {
+    use slint::platform::{PointerEventButton, WindowEvent};
+    let (app, state, _worker, base) = hand_setup();
+    let (x, y) = at(&app, base, (0.5, 0.5));
+    space(&app, 'p');
+    let before = state.borrow().develop.center;
+    crate::testing::drag_with(
+        &app,
+        PointerEventButton::Middle,
+        &[(x, y), (x + 10.0, y), (x + 40.0, y + 20.0)],
+    );
+    assert_eq!(
+        state.borrow().develop.center,
+        (before.0 - 40.0, before.1 - 20.0)
+    );
+    app.window().dispatch_event(WindowEvent::PointerScrolled {
+        position: slint::LogicalPosition::new(x, y),
+        delta_x: 0.0,
+        delta_y: 60.0,
+    });
+    assert!(state.borrow().develop.zoom > 1.0, "zoomed in");
+    crop_is(&app, [0.4, 0.4, 0.2, 0.2]);
+}
+
+/// Space typed in the custom ratio's box is the box's, with the crop
+/// open: no hand, and no zoom.
+#[test]
+fn space_in_the_ratios_box_is_typed() {
+    let (app, _state, _worker, base) = hand_setup();
+    let zooms = Rc::new(std::cell::Cell::new(0));
+    let n = zooms.clone();
+    app.on_zoom_key(move |_| n.set(n.get() + 1));
+    app.set_aspect_name("Custom".into());
+    app.set_aspect_custom("".into());
+    let (p, size) = crate::testing::by_id(&app, "CropSection::custom-aspect-field");
+    crate::testing::click(&app, p.x + size.width / 2.0, p.y + size.height / 2.0);
+    crate::testing::type_text(&app, "7 :3");
+    assert_eq!(app.get_aspect_custom(), "7 :3");
+    assert_eq!(zooms.get(), 0);
+    let (x, y) = at(&app, base, (0.5, 0.5));
+    let left = app.get_geo_crop_x();
+    drag(&app, &[(x, y), (x + 20.0, y)]);
+    assert!(app.get_geo_crop_x() > left, "no hand left up");
+}
+
+/// The zoom on Ctrl+K: held, it is the hand over the crop and over a
+/// brush, and either of the two keys let go first puts the hand down
+/// when K goes, its zoom with it.
+#[test]
+fn a_zoom_on_a_chord_is_let_go_in_either_order() {
+    use slint::platform::{Key, WindowEvent};
+    for tool in ["crop", "heal"] {
+        for ctrl_first in [false, true] {
+            let (app, state, _worker, base) = hand_setup();
+            crate::keys::set_for_tests("zoom-1to1", "Ctrl+K");
+            if tool == "heal" {
+                app.set_crop_mode(false);
+                app.set_panel_tab("Retouch".into());
+                app.invoke_retouch_toggled("Heal".into());
+            }
+            let case = format!("{tool}, Ctrl first {ctrl_first}");
+            let zooms = Rc::new(std::cell::Cell::new(0));
+            let n = zooms.clone();
+            app.on_zoom_key(move |_| n.set(n.get() + 1));
+            let ctrl: slint::SharedString = Key::Control.into();
+            let k: slint::SharedString = "k".into();
+            let down = |text: &slint::SharedString| {
+                app.window()
+                    .dispatch_event(WindowEvent::KeyPressed { text: text.clone() });
+            };
+            let up = |text: &slint::SharedString| {
+                app.window()
+                    .dispatch_event(WindowEvent::KeyReleased { text: text.clone() });
+            };
+            down(&ctrl);
+            down(&k);
+            assert_eq!(zooms.get(), 0, "{case}: it waits");
+            if ctrl_first {
+                up(&ctrl);
+                up(&k);
+            } else {
+                up(&k);
+                up(&ctrl);
+            }
+            assert_eq!(zooms.get(), 1, "{case}: a tap");
+            let before = state.borrow().develop.center;
+            let (x, y) = at(&app, base, (0.5, 0.5));
+            drag(&app, &[(x, y), (x + 10.0, y), (x + 20.0, y)]);
+            assert_eq!(state.borrow().develop.center, before, "{case}: no hand");
+            crate::keys::reset_for_tests();
+        }
+    }
 }
 
 /// A middle click during a left drag of the crop's body takes the
@@ -380,15 +1119,16 @@ fn a_pointer_cancel_mid_draw_clears_the_anchor() {
     );
 }
 
-/// The window points of an arc about `center` (window pixels), 120
-/// pixels out, from `from` degrees counter-clockwise on the screen
-/// through `by` more, in 5° steps: a drag sweeping `by` about it.
+/// The window points of an arc about `center` (window pixels), 280
+/// pixels out, so off the photo to the left of a crop at its middle,
+/// from `from` degrees counter-clockwise on the screen through `by`
+/// more, in 5° steps: a drag sweeping `by` about it.
 fn arc(center: (f32, f32), from: f32, by: f32) -> Vec<(f32, f32)> {
     let steps = (by.abs() / 5.0).ceil() as usize;
     (0..=steps)
         .map(|i| {
             let b = (from + by * i as f32 / steps as f32).to_radians();
-            (center.0 + 120.0 * b.cos(), center.1 - 120.0 * b.sin())
+            (center.0 + 280.0 * b.cos(), center.1 - 280.0 * b.sin())
         })
         .collect()
 }
@@ -414,7 +1154,7 @@ fn seen_turn(before: &greycard_edit::Geometry, after: &greycard_edit::Geometry) 
     (bearing(after) - bearing(before) + 540.0).rem_euclid(360.0) - 180.0
 }
 
-/// A drag outside the crop with nothing in hand turns the picture by
+/// A drag from off the photo with nothing in hand turns the picture by
 /// the angle the pointer sweeps about the crop's middle: counter-
 /// clockwise up, clockwise down, across the bearing's seam behind the
 /// middle (165° to 185°) with no jump, and the way the pointer went
@@ -422,7 +1162,7 @@ fn seen_turn(before: &greycard_edit::Geometry, after: &greycard_edit::Geometry) 
 /// crop is refitted on the slider's path, and the grid it lays goes
 /// with the release.
 #[test]
-fn a_drag_outside_the_crop_turns_the_picture_by_its_sweep() {
+fn a_drag_off_the_photo_turns_the_picture_by_its_sweep() {
     for (flip, turns) in [(false, 0), (true, 0), (true, 1), (false, 3)] {
         for by in [20.0f32, -15.0] {
             let app = window(1);
@@ -459,7 +1199,7 @@ fn a_turn_pivots_on_the_crop_where_the_view_shows_it() {
     let app = window(1);
     let (_state, base) = draw_setup(&app);
     crop_at(&app, [0.55, 0.5, 0.2, 0.25]);
-    drag(&app, &arc(crop_middle(&app, base), 150.0, -25.0));
+    drag(&app, &arc(crop_middle(&app, base), 175.0, -25.0));
     assert!(
         (app.get_geo_angle() + 25.0).abs() < 0.05,
         "{}",
@@ -599,6 +1339,25 @@ fn release_at(app: &App, q: (f32, f32)) {
         });
 }
 
+/// Holding Alt during a crop rotation does not show the previous slider's
+/// clipping overlay.
+#[test]
+fn alt_in_a_turn_shows_no_clipping() {
+    let (app, _state, _worker, base) = turn_setup(1);
+    let hold = app.global::<crate::SliderHold>();
+    hold.invoke_hold(crate::AltView::Highlights);
+    hold.set_held(false);
+    let path = arc(crop_middle(&app, base), 165.0, 10.0);
+    press_through(&app, &path);
+    assert!(hold.get_held(), "turning");
+    app.window()
+        .dispatch_event(slint::platform::WindowEvent::KeyPressed {
+            text: slint::platform::Key::Alt.into(),
+        });
+    assert_eq!(app.get_alt_view(), crate::AltView::None);
+    release_at(&app, *path.last().unwrap());
+}
+
 /// Culling entered in the middle of a turn puts the turn down with
 /// the other tools, the grid and the hold with it: the release after
 /// it neither ends culling nor turns anything.
@@ -698,19 +1457,19 @@ fn a_turn_is_one_step_named_as_the_angles() {
     assert_eq!(said, "Straighten -12.0°");
 }
 
-/// With Draw in hand a drag outside draws a crop, and with the level
-/// in hand it draws the level's line, as before: neither turns the
-/// picture by the sweep.
+/// With Draw in hand a drag from off the photo draws a crop too, from
+/// the photo's nearest point, and with the level in hand it draws the
+/// level's line, as before: neither turns the picture by the sweep.
 #[test]
-fn draw_or_the_level_in_hand_keeps_a_drag_outside_as_it_was() {
+fn draw_or_the_level_in_hand_turns_nothing_by_a_sweep() {
     let app = window(1);
     let (state, base) = draw_setup(&app);
     app.set_crop_draw_armed(true);
     drag(
         &app,
-        &[at(&app, base, (0.05, 0.05)), at(&app, base, (0.3, 0.25))],
+        &[at(&app, base, (-0.05, 0.05)), at(&app, base, (0.3, 0.25))],
     );
-    crop_is(&app, [0.05, 0.05, 0.25, 0.2]);
+    crop_is(&app, [0.0, 0.05, 0.3, 0.2]);
     assert_eq!(app.get_geo_angle(), 0.0, "Draw: not turned");
     // The level: a line 3° up from the left levels the picture by -3°,
     // where a sweep about the crop's middle would have said otherwise.
@@ -730,13 +1489,13 @@ fn draw_or_the_level_in_hand_keeps_a_drag_outside_as_it_was() {
     assert!(state.borrow().develop.crop_turn.is_none());
 }
 
-/// A click outside the crop that never drags turns nothing and takes
-/// no hold: it zooms, as before (`a_plain_click_outside_the_crop_still_zooms`).
+/// A click off the photo that never drags turns nothing and takes no
+/// hold: it zooms (`a_plain_click_outside_the_crop_still_zooms`).
 #[test]
-fn a_click_outside_the_crop_turns_nothing() {
+fn a_click_off_the_photo_turns_nothing() {
     let app = window(1);
     let (state, base) = draw_setup(&app);
-    let p = at(&app, base, (0.1, 0.1));
+    let p = at(&app, base, (-0.1, 0.1));
     crate::testing::click(&app, p.0, p.1);
     assert_eq!(app.get_geo_angle(), 0.0);
     assert!(!app.get_angle_moving());
@@ -1737,6 +2496,70 @@ fn the_starting_aspect_and_the_last_pick_outlive_the_session() {
     crate::testing::remove_dir_retry(&dir);
 }
 
+/// Last used with the Portrait switch turned against the frame: a
+/// 4:5 stood up on a wide frame opens tall on the next wide frame
+/// and on a tall one, kept across a run; turned back the frame's own
+/// way, it follows each frame again.
+#[test]
+fn last_used_keeps_the_portrait_switch_turned_against_the_frame() {
+    let dir = crate::testing::scratch_dir("crop-last-portrait");
+    let file = dir.join("settings.json");
+    let (wide, tall) = ((6000, 4000), (4000, 6000));
+    {
+        let app = window(4);
+        let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(4));
+        state.borrow_mut().window.settings_file = Some(file.clone());
+        app.set_panel_tab("Crop".into());
+        choose_start(&app, "Last used");
+        open_frame(&app, &state, 0, wide);
+        press_crop(&app);
+        pick(&app, "5:4");
+        assert!(!app.get_portrait(), "a wide frame's 5:4 is wide");
+        click_portrait(&app);
+        assert!(app.get_portrait(), "stood up by hand");
+        press_done(&app);
+        open_frame(&app, &state, 1, wide);
+        press_crop(&app);
+        assert_eq!(app.get_aspect_name(), "5:4");
+        assert!(app.get_portrait(), "the next wide frame opens tall");
+        press_done(&app);
+        open_frame(&app, &state, 2, tall);
+        press_crop(&app);
+        assert!(app.get_portrait(), "and a tall frame too");
+        press_done(&app);
+    }
+    let kept = crate::settings::Settings::load_from(&file);
+    assert_eq!(kept.crop_last_portrait, Some(true));
+
+    // The next run, as its launch reads the file.
+    let app = window(4);
+    let (state, _worker) = crate::testing::state_for(&app, crate::testing::folder(4));
+    state.borrow_mut().window.settings_file = Some(file.clone());
+    super::take_settings(&mut state.borrow_mut(), &kept);
+    app.set_panel_tab("Crop".into());
+    open_frame(&app, &state, 0, wide);
+    press_crop(&app);
+    assert!(app.get_portrait(), "kept across the run");
+    // Laid back down, the frame's own way: each frame's way again.
+    click_portrait(&app);
+    assert!(!app.get_portrait());
+    press_done(&app);
+    assert_eq!(state.borrow().develop.crop_last_portrait, None);
+    open_frame(&app, &state, 1, tall);
+    press_crop(&app);
+    assert!(app.get_portrait(), "a tall frame's 5:4 is tall");
+    press_done(&app);
+    open_frame(&app, &state, 2, wide);
+    press_crop(&app);
+    assert!(!app.get_portrait(), "a wide frame's 5:4 is wide");
+    drop(app);
+    assert_eq!(
+        crate::settings::Settings::load_from(&file).crop_last_portrait,
+        None
+    );
+    crate::testing::remove_dir_retry(&dir);
+}
+
 /// The sidecars' rest, past the save's wait.
 fn rest() {
     i_slint_backend_testing::mock_elapsed_time(std::time::Duration::from_millis(
@@ -2634,6 +3457,119 @@ fn the_strength_slider_sets_the_geometry_and_lays_the_grid() {
     assert_eq!(grids(&app), 0, "the grid goes when it rests");
     app.invoke_geometry_reset();
     assert_eq!(super::read_geometry(&app).strength, FULL_STRENGTH);
+}
+
+/// The Desqueeze row: a squeeze picked goes on the geometry, one typed
+/// in the Custom box too, a crop held to a ratio is that ratio on the
+/// picture desqueezed, and Reset all takes it off. With
+/// `GREYCARD_DESQUEEZE_CAPTURE_DIR` set, pictures of it go there.
+#[test]
+fn the_desqueeze_row_sets_the_geometry() {
+    use greycard_edit::geometry::{Aspect, Crop, MAX_DESQUEEZE, SQUEEZES};
+    crate::testing::drawing_backend();
+    let (app, state, _worker) = crop_tab();
+    state.borrow_mut().develop.source_size = (6000, 4000);
+    let capture = |name: &str| {
+        crate::testing::settle(&app);
+        if let Some(dir) = std::env::var_os("GREYCARD_DESQUEEZE_CAPTURE_DIR") {
+            let s = app.window().take_snapshot().expect("a drawing backend");
+            image::RgbaImage::from_raw(s.width(), s.height(), s.as_bytes().to_vec())
+                .expect("a whole frame")
+                .save(std::path::PathBuf::from(dir).join(format!("{name}.png")))
+                .expect("saving the capture");
+        }
+    };
+    let by = |app: &App| super::read_geometry(app).desqueeze;
+    assert_eq!((by(&app), app.get_desqueeze_name().as_str()), (1.0, "Off"));
+    // Every squeeze the list offers, by the name the list has for it.
+    for f in SQUEEZES {
+        app.set_desqueeze_name(f.to_string().into());
+        app.invoke_desqueeze_picked();
+        assert_eq!(by(&app), f);
+        let g = super::read_geometry(&app);
+        assert!(g.crop.is_none(), "no crop made of it");
+        super::show_geometry(&g, &app);
+        assert_eq!(app.get_desqueeze_name(), f.to_string().as_str());
+    }
+    capture("picked");
+    // Custom starts from the number in force and moves nothing.
+    app.set_desqueeze_name("Custom".into());
+    app.invoke_desqueeze_picked();
+    assert_eq!((by(&app), app.get_desqueeze_custom().as_str()), (2.0, "2"));
+    crate::testing::settle(&app);
+    let (p, size) = crate::testing::by_id(&app, "PerspectiveSection::custom-desqueeze-field");
+    crate::testing::click(&app, p.x + size.width / 2.0, p.y + size.height / 2.0);
+    for _ in 0..4 {
+        crate::testing::press(&app, slint::platform::Key::Backspace);
+    }
+    crate::testing::type_text(&app, "1.6");
+    assert_eq!(by(&app), 2.0, "not until it is accepted");
+    crate::testing::press(&app, slint::platform::Key::Return);
+    assert_eq!(by(&app), 1.6);
+    capture("custom");
+    let g = super::read_geometry(&app);
+    super::show_geometry(&g, &app);
+    assert_eq!(app.get_desqueeze_name(), "Custom");
+    // What is no squeeze leaves the one in force.
+    for text in ["", "wide", "0.5", "9", "NaN", "inf"] {
+        app.set_desqueeze_custom(text.into());
+        app.invoke_desqueeze_typed();
+        assert_eq!(
+            (by(&app), app.get_desqueeze_custom().as_str()),
+            (1.6, "1.6"),
+            "{text}"
+        );
+    }
+    assert_eq!(super::typed_desqueeze(" 1,33× "), Some(1.33));
+    assert_eq!(super::typed_desqueeze("3"), Some(MAX_DESQUEEZE));
+    // A square held to on the squeezed frame is a square on the wide one,
+    // as large a share of the picture; and back, the crop it was.
+    let mut square = greycard_edit::Geometry {
+        crop: Some(Crop::of([0.25, 0.125, 0.5, 0.75])),
+        aspect: Aspect::Ratio { w: 1.0, h: 1.0 },
+        ..Default::default()
+    };
+    super::show_geometry(&square, &app);
+    app.set_desqueeze_name("2".into());
+    app.invoke_desqueeze_picked();
+    let c = super::read_geometry(&app).crop.unwrap();
+    assert!((c.w * 12000.0 - c.h * 4000.0).abs() < 2.0, "{c:?}");
+    app.set_desqueeze_name("Off".into());
+    app.invoke_desqueeze_picked();
+    let c = super::read_geometry(&app).crop.unwrap();
+    assert!(
+        (c.w - 0.5).abs() < 1e-3 && (c.h - 0.75).abs() < 1e-3,
+        "{c:?}"
+    );
+    // A free crop stands where it was on the picture.
+    square.aspect = Aspect::Free;
+    super::show_geometry(&square, &app);
+    app.set_desqueeze_name("1.5".into());
+    app.invoke_desqueeze_picked();
+    assert_eq!(super::read_geometry(&app).crop, square.crop);
+    app.invoke_geometry_reset();
+    assert_eq!((by(&app), app.get_desqueeze_name().as_str()), (1.0, "Off"));
+}
+
+/// A squeeze picked is one step of the history, taken back and brought
+/// again with its row.
+#[test]
+fn a_desqueeze_picked_is_one_step_to_undo() {
+    let (app, state, _worker) = crop_tab();
+    state.borrow_mut().develop.source_size = (6000, 4000);
+    let states = |state: &Rc<crate::Shared>| state.borrow().line(0).unwrap().states();
+    let before = states(&state);
+    app.set_desqueeze_name("1.33".into());
+    app.invoke_desqueeze_picked();
+    wait(2000);
+    crate::panel::edit::record_panel(&mut state.borrow_mut(), &app);
+    assert_eq!(states(&state), before + 1);
+    app.invoke_undo();
+    assert_eq!(super::read_geometry(&app).desqueeze, 1.0);
+    assert_eq!(app.get_desqueeze_name(), "Off");
+    app.invoke_redo();
+    assert_eq!(super::read_geometry(&app).desqueeze, 1.33);
+    assert_eq!(app.get_desqueeze_name(), "1.33");
 }
 
 /// One perspective slider resting while another still moves leaves

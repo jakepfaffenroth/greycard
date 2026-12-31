@@ -349,21 +349,19 @@ fn run_one(
         match cli.highlights {
             HighlightMode::InpaintOpposed | HighlightMode::Segments => {
                 let clips = TEST_GAINS.map(|g| g * CLIP_MAGIC);
-                let opposed = inpaint_opposed(&cfa, w, h, pattern, clips)?.0;
-                cfa = if cli.highlights == HighlightMode::Segments {
+                let mut rebuilt = inpaint_opposed(&cfa, w, h, pattern, clips)?.0.into_owned();
+                if cli.highlights == HighlightMode::Segments {
                     inpaint_segments(
                         &cfa,
-                        &opposed,
+                        &mut rebuilt,
                         w,
                         h,
                         pattern,
                         clips,
                         &SegmentOptions::default(),
-                    )?
-                    .0
-                } else {
-                    opposed
-                };
+                    )?;
+                }
+                cfa = rebuilt;
                 ceiling = TEST_GAINS.iter().copied().fold(1.0, f32::max);
             }
             HighlightMode::Clip => {}
@@ -379,6 +377,8 @@ fn run_one(
     }
     let mut sigma_ratio = None;
     let mut sigma_estimate = None;
+    // What a photosite has of the level, less where it was raised.
+    let mut share = [1.0; 3];
     let model = if cli.denoise || denoiser.is_some() {
         let estimate = estimate_noise(&cfa, w, h, pattern)?;
         sigma_estimate = Some(std::array::from_fn(|c| {
@@ -393,6 +393,7 @@ fn run_one(
         if cli.true_model {
             Some(true_model(cli.noise as f32))
         } else {
+            share = estimate.share;
             Some(estimate.model)
         }
     } else {
@@ -400,7 +401,7 @@ fn run_one(
     };
 
     let contrast = match cli.dual_contrast.as_str() {
-        "noise" => DualContrast::Noise(estimate_noise(&cfa, w, h, pattern)?.model),
+        "noise" => DualContrast::Noise(estimate_noise(&cfa, w, h, pattern)?.measured()),
         other => dual_contrast(other)?,
     };
     let start = Instant::now();
@@ -452,7 +453,8 @@ fn run_one(
                 kept: if cli.whole_variance {
                     [1.0; 3]
                 } else {
-                    kept_variance(pattern, method, contrast)
+                    let kept = kept_variance(pattern, method, contrast);
+                    std::array::from_fn(|c| kept[c] * share[c])
                 },
             },
         )?;

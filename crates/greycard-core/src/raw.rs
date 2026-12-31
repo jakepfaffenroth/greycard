@@ -781,7 +781,9 @@ pub struct RawFrame {
     pub model: String,
     /// The other names the same body is sold under (an EOS 850D is
     /// also an EOS Rebel T8i and an EOS Kiss X10i), as the decoder's
-    /// table of cameras gives them; empty for a body with one name.
+    /// table of cameras gives them, and its own as the EXIF spells it
+    /// where that is another name (a DC-G9 II is a DC-G9M2 there);
+    /// empty for a body with one name.
     pub other_names: Vec<String>,
     /// Full sensor dimensions of `samples`.
     pub width: usize,
@@ -859,6 +861,11 @@ pub struct DngTags {
     /// curve its maker renders it with. The embedded profile carries it
     /// (`color::Profile::from_frame`).
     pub tone_curve: Option<std::sync::Arc<crate::tone_curve::ToneCurve>>,
+    /// The hue map and the look table of the file's own profile (IFD
+    /// 0): its maker's color, which the file's own render applies
+    /// ([`RawFrame::own_render`]). None for a file with neither, or
+    /// whose tables will not read (said in the log).
+    pub tables: Option<std::sync::Arc<crate::dcp::DngTables>>,
 }
 
 /// What greycard's DNG writer puts first in the `Software` tag of every
@@ -914,15 +921,46 @@ impl DngTags {
     }
 }
 
+/// A file's `Make` and `Model` as the camera wrote them ("NIKON
+/// CORPORATION", "NIKON Z 8"), less the padding after them. Either is
+/// empty where the file has none.
+#[derive(Debug, Clone, PartialEq, Eq, Default)]
+pub struct CameraTags {
+    pub make: String,
+    pub model: String,
+}
+
+impl CameraTags {
+    /// The two tags less the spaces and NULs that pad them, nothing
+    /// else of them changed; none when both are blank.
+    pub fn new(make: &str, model: &str) -> Option<CameraTags> {
+        let unpadded = |s: &str| s.trim_end_matches([' ', '\0']).to_string();
+        let tags = CameraTags {
+            make: unpadded(make),
+            model: unpadded(model),
+        };
+        (tags != CameraTags::default()).then_some(tags)
+    }
+}
+
 /// What the file says about the taking: the lens, and what the camera
 /// and the lens were set to. Every field is optional, since every one
 /// is a tag a camera may leave out.
 #[derive(Debug, Clone, PartialEq, Default)]
 pub struct Shot {
+    /// The body as the file's own `Make` and `Model` spell it, for the
+    /// files we write; none for a picture, whose `make` and `model`
+    /// are the file's already. Everything that matches a body by name
+    /// reads the frame's tidied ones ([`RawFrame::make`]).
+    pub camera: Option<CameraTags>,
     pub lens_make: Option<String>,
-    /// The lens's name as the camera wrote it (`LensModel`), or as the
-    /// decoder's own lens table names it when the tag is missing.
+    /// The lens name greycard displays and matches against lensfun, from
+    /// EXIF `LensModel` or the decoder's lens database.
     pub lens_model: Option<String>,
+    /// The decoder's lens database's name for the lens, where it is
+    /// another than `lens_model`: only for finding a lens profile,
+    /// tried before `lens_model`, never shown or exported.
+    pub decoder_lens_model: Option<String>,
     /// Focal length, millimeters.
     pub focal_length: Option<f32>,
     /// The aperture, as an f-number.
@@ -959,6 +997,38 @@ pub struct Shot {
     /// names is not picked for it by itself (`greycard_lens::picked_correction`);
     /// one picked by hand still is. Our own merges say so in their tag.
     pub merged: bool,
+    /// The gains the camera itself would use for each of its white
+    /// balance presets, where its maker note says; empty for the rest.
+    pub camera_whites: CameraWhites,
+}
+
+/// A camera's own white balance presets: the gains it keeps for each
+/// light, red, green, and blue with green at 1, on the scale of
+/// [`RawFrame::as_shot_coefficients`]. Bodies of one model differ a
+/// little, each calibrated by its maker. None for a preset the file does
+/// not carry.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct CameraWhites {
+    pub daylight: Option<[f64; 3]>,
+    pub cloudy: Option<[f64; 3]>,
+    pub shade: Option<[f64; 3]>,
+    pub tungsten: Option<[f64; 3]>,
+    pub fluorescent: Option<[f64; 3]>,
+    pub flash: Option<[f64; 3]>,
+}
+
+impl CameraWhites {
+    /// The six, in the order of the fields.
+    pub fn each(&self) -> [Option<[f64; 3]>; 6] {
+        [
+            self.daylight,
+            self.cloudy,
+            self.shade,
+            self.tungsten,
+            self.fluorescent,
+            self.flash,
+        ]
+    }
 }
 
 /// What the frame was shot at, in words, for a display to show: the
@@ -971,6 +1041,35 @@ pub struct ShotSummary {
     pub camera: String,
     /// "50 mm · f/1.2 · 1/250 s · ISO 400".
     pub exposure: String,
+}
+
+/// How the camera was set to take the frame, beyond the exposure: the
+/// compensation, and the EXIF tags' own numbers for a display to put in
+/// words.
+#[derive(Debug, Clone, Copy, PartialEq, Default)]
+pub struct Taking {
+    /// The exposure compensation, in stops.
+    pub bias: Option<f64>,
+    /// `ExposureProgram`: 1 manual, 2 program, 3 aperture priority,
+    /// 4 shutter priority, 5 creative, 6 action, 7 portrait,
+    /// 8 landscape.
+    pub program: Option<u16>,
+    /// `MeteringMode`: 1 average, 2 center-weighted, 3 spot,
+    /// 4 multi-spot, 5 pattern, 6 partial.
+    pub metering: Option<u16>,
+    /// `Flash`: its lowest bit says the flash fired.
+    pub flash: Option<u16>,
+    /// `WhiteBalance`: 0 auto, 1 set by hand.
+    pub white_balance: Option<u16>,
+    /// `LightSource`: the light a white balance was set for.
+    pub light_source: Option<u16>,
+}
+
+impl Taking {
+    /// Whether the flash fired; `None` where the file does not say.
+    pub fn flash_fired(&self) -> Option<bool> {
+        self.flash.map(|f| f & 1 != 0)
+    }
 }
 
 /// The pixels a photosite of a frame whose valid area is `area` (width,
@@ -1008,6 +1107,8 @@ impl Shot {
 
     /// The shot in words: what the body and the lens were, and what
     /// they were set to. `make` and `model` are the file's camera tags.
+    /// The camera and the lens are named as we show them
+    /// ([`crate::names`]), a camera's JPEG as its raw.
     pub fn summary(&self, make: &str, model: &str) -> ShotSummary {
         let focal = self.focal_length.map(focal_text).unwrap_or_default();
         let aperture = self.f_number.map(aperture_text).unwrap_or_default();
@@ -1018,11 +1119,11 @@ impl Shot {
         let iso = self.iso.map(|i| format!("ISO {i}")).unwrap_or_default();
         ShotSummary {
             camera: join([
-                camera_name(make, model).as_str(),
+                crate::names::camera(&camera_name(make, model)).as_str(),
                 // The lens's maker is left out: it is almost always
                 // the body's, and a third party's name is in the
                 // lens's own already.
-                self.lens_model.as_deref().unwrap_or_default().trim(),
+                crate::names::lens(self.lens_model.as_deref().unwrap_or_default()).as_str(),
             ]),
             exposure: join([
                 focal.as_str(),
@@ -1061,6 +1162,16 @@ pub fn camera_name(make: &str, model: &str) -> String {
     }
 }
 
+/// A camera's name folded to its letters and digits, lowercase: how a
+/// camera profile's camera is compared with a frame's. "Z 5" and "Z5"
+/// are one name so, "EOS R6" and "EOS R6 Mark II" are not.
+pub fn folded_name(name: &str) -> String {
+    name.chars()
+        .filter(char::is_ascii_alphanumeric)
+        .map(|c| c.to_ascii_lowercase())
+        .collect()
+}
+
 /// A focal length: "50 mm".
 pub fn focal_text(mm: f32) -> String {
     format!("{} mm", number(mm))
@@ -1087,6 +1198,12 @@ pub fn aperture_text(f_number: f32) -> String {
         .copied()
         .find(|&f| (f - f_number).abs() <= 0.03 * f_number);
     format!("f/{}", number(marked.unwrap_or(f_number)))
+}
+
+/// An exposure compensation as the camera shows it, in tenths: "+0.3
+/// EV", "-1.0 EV". None for one that rounds to zero, or is no number.
+pub fn bias_text(stops: f64) -> Option<String> {
+    (stops.is_finite() && stops.abs() >= 0.05).then(|| format!("{stops:+.1} EV"))
 }
 
 /// A shutter speed: "1/250 s" under a second, "30 s" at or over one.
@@ -1132,9 +1249,10 @@ impl RawFrame {
     /// Whether the file carries its own render beyond its colors: a
     /// `ProfileGainTableMap`, a phone's local tone mapping, read at the
     /// file's `BaselineExposure` and toned by [`RawFrame::own_curve`].
-    /// Its tone alone: a profile's `ProfileHueSatMap` and
-    /// `ProfileLookTable` (a Pixel's) are not read with it
-    /// (`color::Profile::from_frame`). Never one of ours (a merge, a
+    /// The profile's `ProfileHueSatMap` and `ProfileLookTable` (a
+    /// Pixel's) go on with it where the file has them
+    /// ([`DngTags::tables`]), and do not offer a render by themselves.
+    /// Never one of ours (a merge, a
     /// linear DNG of a develop), whose tags are not the maker's.
     pub fn own_render(&self) -> bool {
         offers_own_render(
@@ -1373,8 +1491,10 @@ mod tests {
     #[test]
     fn a_summary_is_the_camera_then_the_triangle() {
         let shot = Shot {
+            camera: None,
             lens_model: Some("RF50mm F1.2 L USM".into()),
             lens_make: Some("Canon".into()),
+            decoder_lens_model: None,
             focal_length: Some(50.0),
             f_number: Some(1.2),
             exposure_time: Some(1.0 / 250.0),
@@ -1385,13 +1505,23 @@ mod tests {
             exposure_lift: None,
             pixels_per_site: None,
             merged: false,
+            camera_whites: Default::default(),
         };
         let s = shot.summary("Canon", "Canon EOS R5");
-        assert_eq!(s.camera, "Canon EOS R5 \u{b7} RF50mm F1.2 L USM");
+        assert_eq!(s.camera, "Canon EOS R5 \u{b7} RF 50mm F1.2L USM");
         assert_eq!(
             s.exposure,
             "50 mm \u{b7} f/1.2 \u{b7} 1/250 s \u{b7} ISO 400"
         );
+    }
+
+    #[test]
+    fn a_compensation_is_said_in_tenths_and_not_at_zero() {
+        assert_eq!(bias_text(-67.0 / 100.0).as_deref(), Some("-0.7 EV"));
+        assert_eq!(bias_text(1.0 / 3.0).as_deref(), Some("+0.3 EV"));
+        assert_eq!(bias_text(-1.0).as_deref(), Some("-1.0 EV"));
+        assert_eq!(bias_text(0.0), None);
+        assert_eq!(bias_text(f64::NAN), None);
     }
 
     #[test]
@@ -1402,7 +1532,7 @@ mod tests {
             ..Default::default()
         };
         let s = shot.summary("SONY", "ILCE-7RM5");
-        assert_eq!(s.camera, "SONY ILCE-7RM5");
+        assert_eq!(s.camera, "Sony ILCE-7RM5");
         assert_eq!(s.exposure, "f/8 \u{b7} ISO 100");
         // A file that says nothing says nothing.
         assert_eq!(Shot::default().summary("", ""), ShotSummary::default());
